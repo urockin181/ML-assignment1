@@ -14,17 +14,20 @@ Output columns:
 scheduled start time.
 
 Usage:
-    python late_login_report.py
-    python late_login_report.py --schedule "Schedule Dec.xlsx" \
-        --status "2026-12-01 Agent Status Summary.csv" \
-        --output "Late_Login_Report.xlsx"
+    python late_login_report.py <schedule.xlsx> <status.csv> [more status.csv ...] [-o output.xlsx]
 
-Several status CSVs (one per day) can be passed after --status; each one is
-matched against the schedule column for its own "Interval Start" date.
+    e.g.
+    python late_login_report.py "C:/Reports/Schedule Dec.xlsx" \
+        "C:/Reports/2026-12-01 Agent Status Summary.csv" -o "C:/Reports/Late_Login_Report.xlsx"
+
+If the paths are not given on the command line, the script asks for them.
+Several status CSVs (one per day) can be passed; each one is matched against
+the schedule column for its own "Interval Start" date.
 """
 
 import argparse
 import csv
+import os
 import re
 from datetime import datetime, date, time
 from difflib import SequenceMatcher
@@ -334,21 +337,42 @@ def write_report(rows, output_path):
     wb.save(output_path)
 
 
+def ask_path(prompt):
+    """Ask for a file path until an existing file is given."""
+    while True:
+        path = input(prompt).strip().strip('"').strip("'")
+        if os.path.isfile(path):
+            return path
+        print(f"  File not found: {path}")
+
+
 def main():
-    p = argparse.ArgumentParser(description="L1 Agent scheduled start vs actual login report")
-    p.add_argument("--schedule", default="Schedule Dec.xlsx")
-    p.add_argument("--status", nargs="+", default=["2026-12-01 Agent Status Summary.csv"])
-    p.add_argument("--output", default="Late_Login_Report.xlsx")
+    p = argparse.ArgumentParser(
+        description="L1 Agent scheduled start vs actual login report")
+    p.add_argument("schedule_path", nargs="?",
+                   help="path to the schedule workbook (e.g. 'Schedule Dec.xlsx')")
+    p.add_argument("status_paths", nargs="*",
+                   help="path(s) to Agent Status Summary CSV file(s)")
+    p.add_argument("-o", "--output", default="Late_Login_Report.xlsx",
+                   help="path of the Excel report to create")
     args = p.parse_args()
 
-    schedule = read_schedule(args.schedule)
-    rows = build_rows(schedule, args.status)
+    # Prompt for any path not given on the command line
+    schedule_path = args.schedule_path or ask_path("Path to schedule Excel file: ")
+    status_paths = args.status_paths or [ask_path("Path to Agent Status Summary CSV file: ")]
+
+    for path in [schedule_path, *status_paths]:
+        if not os.path.isfile(path):
+            p.error(f"file not found: {path}")
+
+    schedule = read_schedule(schedule_path)
+    rows = build_rows(schedule, status_paths)
     write_report(rows, args.output)
 
     late = sum(r["status"] == "Late" for r in rows)
     on_time = sum(r["status"] == "On Time" for r in rows)
     print(f"L1 Agents: {len(schedule)} | rows: {len(rows)} | late: {late} | on time: {on_time}")
-    print(f"Report saved to {args.output}")
+    print(f"Report saved to {os.path.abspath(args.output)}")
     for r in rows:
         if r["note"] not in ("Exact", "Manual override"):
             print(f"  [{r['note']}] {r['name']} -> {r['sys_name'] or '-'}")
