@@ -13,8 +13,11 @@ Input files:
       names to the name used in the system when the two are spelled differently.
 
 Output columns:
-    Date | Agent Name | System Agent Name | Scheduled Start | Actual Login |
-    Logged In Late? | Late (Minutes)
+    Date | Agent Name | Scheduled Start | Actual Login | Logged In Late? |
+    Late (Minutes)
+
+The Agent Name is the schedule name; it is matched to the system name in the
+background using the Names Verification file.
 
 "Actual Login" cells are highlighted red when the agent logged in after the
 scheduled start time. Rows are sorted by Late (Minutes), highest first.
@@ -232,7 +235,7 @@ def write_report(rows, output_path):
     ws = wb.active
     ws.title = "Login vs Schedule"
 
-    headers = ["Date", "Agent Name", "System Agent Name", "Scheduled Start",
+    headers = ["Date", "Agent Name", "Scheduled Start",
                "Actual Login", "Logged In Late?", "Late (Minutes)"]
     ws.append(headers)
 
@@ -249,21 +252,23 @@ def write_report(rows, output_path):
         c.border = border
 
     for r in rows:
-        ws.append([r["date"], r["name"], r["sys_name"], r["start"],
+        # Matching to the system name happens in the background (see
+        # resolve_names); only the schedule name is shown in the report.
+        ws.append([r["date"], r["name"], r["start"],
                    r["login"], r["late_flag"], r["late"]])
         i = ws.max_row
         ws.cell(i, 1).number_format = "dd-mmm-yyyy"
+        ws.cell(i, 3).number_format = "hh:mm"
         ws.cell(i, 4).number_format = "hh:mm"
-        ws.cell(i, 5).number_format = "hh:mm"
         for col in range(1, len(headers) + 1):
             ws.cell(i, col).border = border
-            if col not in (2, 3):
+            if col != 2:
                 ws.cell(i, col).alignment = Alignment(horizontal="center")
         if r["late_flag"] == "Yes":
-            ws.cell(i, 5).fill = red_fill
-            ws.cell(i, 5).font = red_font
+            ws.cell(i, 4).fill = red_fill
+            ws.cell(i, 4).font = red_font
 
-    widths = [14, 26, 32, 16, 14, 16, 15]
+    widths = [14, 28, 16, 14, 16, 15]
     for idx, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(idx)].width = w
     ws.freeze_panes = "A2"
