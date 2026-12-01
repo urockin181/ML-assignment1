@@ -51,9 +51,8 @@ Anrufe Brutto                = sum(Answer)                          (QMetrics)
 Anrufe Netto                 = tickets whose Start Time is the report date
 Mail                         = entered by the user
 SelfService                  = those tickets whose "External" contains "myServe"
-SC Volumen                   = all tickets whose Start Time is the report date
-(Ticket figures count both the Incidents and the Requests sheet, and only
-tickets started on the report date.)
+SC Volumen                   = all tickets in the export (no date filter)
+(Ticket figures count both the Incidents and the Requests sheet.)
 
 The report date comes from the QMetrics file name (e.g. "QMetrics-30Nov26"
 -> 30.11.2026); if the name holds no date, the CSV's first "Interval Start".
@@ -247,17 +246,18 @@ def load_tickets(path, report_date):
         sys.exit("No ticket sheet with a 'Start Time' column found.")
     t = pd.concat(frames, ignore_index=True)
     # The export holds tickets from many days (open backlog, next day, ...).
-    # Every ticket figure counts only tickets started on the report date.
+    # Netto and SelfService count only tickets started on the report date;
+    # SC Volumen counts every ticket in the export.
     start = pd.to_datetime(t["Start Time"], errors="coerce", dayfirst=True)
     day = t[start.dt.date == report_date]
     myserve = day["External"].astype(str).str.contains(
         SELF_SERVICE_KEYWORD, case=False, na=False)
     return {
         "rows_in_file": int(len(t)),
-        "per_sheet": day["__sheet"].value_counts().to_dict(),
+        "per_sheet": t["__sheet"].value_counts().to_dict(),
         "netto": int(len(day)),
         "selfservice": int(myserve.sum()),
-        "sc_volume": int(len(day)),
+        "sc_volume": int(len(t)),
     }
 
 
@@ -579,8 +579,8 @@ def main():
   Anrufe Brutto / Netto     : {k['answer']} / {k['netto']}
   Mail                      : {k['mail']}
   SelfService (myServe)     : {k['selfservice']}
-  SC Volumen                : {k['sc_volume']}  {k['per_sheet']}
-  (tickets started on {d:%d.%m.%Y}, out of {k['rows_in_file']} rows in the file)
+  SC Volumen (whole file)   : {k['sc_volume']}  {k['per_sheet']}
+  (Netto / SelfService = tickets started on {d:%d.%m.%Y})
 
 Saved: {out_path}""")
 
