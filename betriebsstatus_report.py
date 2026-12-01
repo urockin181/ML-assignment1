@@ -44,7 +44,7 @@ from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.enum.text import PP_ALIGN
 from pptx.oxml.ns import qn
-from pptx.util import Emu, Inches
+from pptx.util import Emu, Inches, Pt
 
 # --------------------------------------------------------------------------- #
 # Constants
@@ -56,6 +56,10 @@ OK_FILL = "D6EFDA"    # light green  : target met
 WARN_FILL = "FFE0B3"  # light orange : below target, but >= WARN_LIMIT
 NOK_FILL = "F8D7DC"   # red          : below WARN_LIMIT
 WARN_LIMIT = 85.0     # %
+
+KSL_DECIMALS = 2      # decimal places for KSL 2 / KSL 4
+GAUGE_VALUE_PT = 12   # font size of the % value inside the slide-2 gauges
+DECIMAL_SEP = ","     # German decimal comma; set to "." for 98.50 %
 
 SELF_SERVICE_KEYWORD = "myServe"
 SELF_SERVICE_CATEGORY = "myServe"
@@ -123,7 +127,15 @@ def pct(numerator, denominator):
 
 
 def round_pct(value):
-    return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    """Round half-up to KSL_DECIMALS places (98.505 -> 98.51)."""
+    step = Decimal(1).scaleb(-KSL_DECIMALS)
+    return float(Decimal(str(value)).quantize(step, rounding=ROUND_HALF_UP))
+
+
+def fmt_pct(value):
+    """KSL value as shown on the slides, e.g. 98,50 %."""
+    text = f"{round_pct(value):.{KSL_DECIMALS}f}"
+    return text.replace(".", DECIMAL_SEP) + " %"
 
 
 def load_qmetrics(path):
@@ -342,7 +354,11 @@ def build_slide2(slide, d, k):
         for s in (lbl_s, ch_s, val_s, goal_s):
             center_x(s, cx)
         replace_gauge(ch_s.chart, value)
-        set_single_text(val_s, f"{round_pct(value)} %")
+        set_single_text(val_s, fmt_pct(value))
+        # Two decimals make the number wider; shrink it so it stays inside
+        # the white centre of the gauge (blue text on the blue arc is unreadable).
+        for r in val_s.text_frame.paragraphs[0].runs:
+            r.font.size = Pt(GAUGE_VALUE_PT)
 
     # ---- Volumes: four equal columns, Tagesvolumen = 3, SC Volumen = 1 ----
     gap = 0.3
@@ -397,7 +413,7 @@ def build_slide3(slide, d, k):
     for cell, value, target in ((cells[0], k["ksl2"], KSL2_TARGET),
                                 (cells[1], k["ksl4"], KSL4_TARGET)):
         shown = round_pct(value)   # colour follows the number on the slide
-        set_cell_text(cell, f"{shown} %")
+        set_cell_text(cell, fmt_pct(value))
         set_cell_fill(cell, ksl_fill(shown, target))
 
     # Volumes: four equal columns across the left block
