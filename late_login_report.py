@@ -21,6 +21,8 @@ background using the Names Verification file.
 
 "Actual Login" cells are highlighted red when the agent logged in after the
 scheduled start time. Rows are sorted by Late (Minutes), highest first.
+A "Summary" sheet holds pivot-style tables (overview, by scheduled start,
+by minutes late) built with Excel formulas.
 When the system has no matching agent or no login time,
 those cells are left blank.
 
@@ -236,6 +238,123 @@ def build_rows(schedule, status_path, verified):
     return rows
 
 
+def write_summary(wb, data_ws, rows):
+    """Add a 'Summary' sheet with pivot-style tables.
+
+    Every number is an Excel formula (COUNTIFS / SUMIFS ...) that points at the
+    main sheet, so the tables recalculate if the data there is edited.
+    """
+    ws = wb.create_sheet("Summary")
+    last = len(rows) + 1
+    sheet = f"'{data_ws.title}'"
+    rng = lambda col: f"{sheet}!${col}$2:${col}${last}"
+    DATE, NAME, START, LOGIN, FLAG, MINS = (rng(c) for c in "ABCDEF")
+
+    title_font = Font(bold=True, size=14, color="1F4E78")
+    section_font = Font(bold=True, size=12, color="1F4E78")
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="1F4E78")
+    total_fill = PatternFill("solid", fgColor="D9E1F2")
+    thin = Side(style="thin", color="BFBFBF")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal="center", vertical="center")
+
+    def header(row, labels, start_col=1):
+        for i, label in enumerate(labels):
+            c = ws.cell(row, start_col + i, label)
+            c.font, c.fill, c.alignment, c.border = header_font, header_fill, center, border
+
+    def body(row, values, fmts=None, bold=False, fill=None):
+        for i, v in enumerate(values):
+            c = ws.cell(row, 1 + i, v)
+            c.border = border
+            c.alignment = Alignment(horizontal="left" if i == 0 else "center")
+            if fmts and fmts[i]:
+                c.number_format = fmts[i]
+            if bold:
+                c.font = Font(bold=True)
+            if fill:
+                c.fill = fill
+
+    report_date = rows[0]["date"] if rows else None
+    ws["A1"] = "Late Login Summary - L1 Agents"
+    ws["A1"].font = title_font
+    ws["A2"] = report_date
+    ws["A2"].number_format = "dddd, dd mmmm yyyy"
+
+    # ---- 1. Overview ----------------------------------------------------- #
+    r = 4
+    ws.cell(r, 1, "Overview").font = section_font
+    r += 1
+    header(r, ["Measure", "Value"])
+    overview = [
+        ("Scheduled L1 Agents", f"=COUNTA({NAME})", "0"),
+        ("Logged In", f'=COUNTIF({FLAG},"Yes")+COUNTIF({FLAG},"No")', "0"),
+        ("Late", f'=COUNTIF({FLAG},"Yes")', "0"),
+        ("On Time", f'=COUNTIF({FLAG},"No")', "0"),
+        ("No Login / Not in System", f'=COUNTIF({FLAG},"")', "0"),
+        ("Late % (of logged in)", "=IFERROR(B8/B7,0)", "0.0%"),
+        ("On Time % (of logged in)", "=IFERROR(B9/B7,0)", "0.0%"),
+        ("Total Late Minutes", f"=SUM({MINS})", "0"),
+        ("Average Late Minutes (late agents)", f'=IFERROR(AVERAGEIF({FLAG},"Yes",{MINS}),0)', "0.0"),
+        ("Maximum Late Minutes", f"=MAX({MINS})", "0"),
+    ]
+    for label, formula, fmt in overview:
+        r += 1
+        body(r, [label, formula], [None, fmt])
+
+    # ---- 2. By scheduled start ------------------------------------------- #
+    r += 3
+    ws.cell(r, 1, "By Scheduled Start").font = section_font
+    r += 1
+    header(r, ["Scheduled Start", "Agents", "Late", "On Time", "No Login / Not in System",
+               "Late %", "Total Late Min", "Avg Late Min"])
+    first = r + 1
+    starts = {x["start"] for x in rows if x["start"] is not None}
+    ordered = sorted((v for v in starts if isinstance(v, time))) + \
+        sorted((v for v in starts if not isinstance(v, time)), key=str)
+    for start in ordered:
+        r += 1
+        k = f"$A{r}"
+        body(r, [
+            start,
+            f"=COUNTIF({START},{k})",
+            f'=COUNTIFS({START},{k},{FLAG},"Yes")',
+            f'=COUNTIFS({START},{k},{FLAG},"No")',
+            f'=COUNTIFS({START},{k},{FLAG},"")',
+            f"=IFERROR(C{r}/(C{r}+D{r}),0)",
+            f"=SUMIFS({MINS},{START},{k})",
+            f'=IFERROR(AVERAGEIFS({MINS},{START},{k},{FLAG},"Yes"),0)',
+        ], ["hh:mm", "0", "0", "0", "0", "0.0%", "0", "0.0"])
+    lastr = r
+    r += 1
+    body(r, ["Grand Total"] + [f"=SUM({c}{first}:{c}{lastr})" for c in "BCDE"]
+         + [f"=IFERROR(C{r}/(C{r}+D{r}),0)", f"=SUM(G{first}:G{lastr})",
+            f'=IFERROR(AVERAGEIF({FLAG},"Yes",{MINS}),0)'],
+         [None, "0", "0", "0", "0", "0.0%", "0", "0.0"], bold=True, fill=total_fill)
+
+    # ---- 3. Lateness bands ------------------------------------------------ #
+    r += 3
+    ws.cell(r, 1, "Late Agents by Minutes Late").font = section_font
+    r += 1
+    header(r, ["Minutes Late", "Agents", "% of Late Agents", "Total Late Min"])
+    bands = [("1 - 5 min", 1, 5), ("6 - 15 min", 6, 15), ("16 - 30 min", 16, 30),
+             ("31 - 60 min", 31, 60), ("Over 60 min", 61, None)]
+    first = r + 1
+    for label, lo, hi in bands:
+        r += 1
+        crit = f'{MINS},">={lo}"' + (f',{MINS},"<={hi}"' if hi else "")
+        body(r, [label, f"=COUNTIFS({crit})", f"=IFERROR(B{r}/SUM(B${first}:B${first + len(bands) - 1}),0)",
+                 f"=SUMIFS({MINS},{crit})"], [None, "0", "0.0%", "0"])
+    lastr = r
+    r += 1
+    body(r, ["Grand Total", f"=SUM(B{first}:B{lastr})", f"=SUM(C{first}:C{lastr})",
+             f"=SUM(D{first}:D{lastr})"], [None, "0", "0.0%", "0"], bold=True, fill=total_fill)
+
+    for col, w in zip("ABCDEFGH", [36, 10, 10, 10, 24, 10, 15, 13]):
+        ws.column_dimensions[col].width = w
+
+
 def write_report(rows, output_path):
     wb = Workbook()
     ws = wb.active
@@ -280,6 +399,7 @@ def write_report(rows, output_path):
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
 
+    write_summary(wb, ws, rows)
     wb.save(output_path)
 
 
