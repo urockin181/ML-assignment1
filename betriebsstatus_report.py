@@ -58,6 +58,7 @@ NOK_FILL = "F8D7DC"   # red          : below WARN_LIMIT
 WARN_LIMIT = 85.0     # %
 
 KSL_DECIMALS = 2      # decimal places for KSL 2 / KSL 4
+BAR_HEADROOM = 1.2    # axis max = largest bar on the slide x this factor
 GAUGE_VALUE_PT = 12   # font size of the % value inside the slide-2 gauges
 DECIMAL_SEP = ","     # German decimal comma; set to "." for 98.50 %
 
@@ -222,19 +223,25 @@ def set_cell_fill(cell, hex_color):
     etree.SubElement(fill, qn("a:srgbClr")).set("val", hex_color)
 
 
-def replace_bar(chart, categories, values, label_size_pt):
+def shared_axis_max(columns):
+    """One value-axis maximum for every bar chart on a slide, so bar heights
+    are comparable across charts (365 is drawn shorter than 928). The extra
+    headroom keeps the data label above the tallest bar inside the chart."""
+    top = max((v for _, _, _, vals in columns for v in vals), default=0)
+    return (top if top > 0 else 1) * BAR_HEADROOM
+
+
+def replace_bar(chart, categories, values, label_size_pt, axis_max):
     data = CategoryChartData()
     data.categories = categories
     data.add_series("Volumen", values)
     chart.replace_data(data)
-    # The template fixes the value-axis maximum at 1.5 x the largest bar so
-    # the data label above the bar always fits; keep that rule.
-    top = max(values) if max(values) > 0 else 1
+    # Shared maximum across the slide (see shared_axis_max)
     scaling = chart._chartSpace.find(".//" + qn("c:valAx") + "/" + qn("c:scaling"))
     mx = scaling.find(qn("c:max"))
     if mx is None:
         mx = etree.SubElement(scaling, qn("c:max"))
-    mx.set("val", str(top * 1.5))
+    mx.set("val", str(axis_max))
     # Same plot geometry and category-label size for every bar chart
     plot_layout = chart._chartSpace.find(".//" + qn("c:plotArea") + "/" + qn("c:layout"))
     if plot_layout is not None:
@@ -373,12 +380,13 @@ def build_slide2(slide, d, k):
         ("TextBox 44", "Chart 45", [SELF_SERVICE_CATEGORY], [k["selfservice"]]),
         ("TextBox 48", "Chart 9", [SC_VOLUME_CATEGORY], [k["sc_volume"]]),
     ]
+    axis_max = shared_axis_max(columns)
     for i, (lbl, ch, cats, vals) in enumerate(columns):
         lbl_s, ch_s = shape(slide, lbl), shape(slide, ch)
         place(lbl_s, x=col_x[i], y=3.80, w=col_w, h=0.27)
         place(ch_s, y=4.10, w=1.8, h=1.02)
         center_x(ch_s, col_x[i] + col_w / 2)
-        replace_bar(ch_s.chart, cats, vals, label_size_pt=9)
+        replace_bar(ch_s.chart, cats, vals, label_size_pt=9, axis_max=axis_max)
 
     # ---- Definitions: one row grid, labels and texts on the same baseline ----
     pairs = [("TextBox 51", "TextBox 52"), ("TextBox 53", "TextBox 54"),
@@ -424,6 +432,7 @@ def build_slide3(slide, d, k):
         ("TextBox 29", "Chart 30", [SELF_SERVICE_CATEGORY], [k["selfservice"]]),
         ("TextBox 33", "Chart 34", [SC_VOLUME_CATEGORY], [k["sc_volume"]]),
     ]
+    axis_max = shared_axis_max(columns)
     for i, (lbl, ch, cats, vals) in enumerate(columns):
         x0 = left_x + i * col_w
         lbl_s, ch_s = shape(slide, lbl), shape(slide, ch)
@@ -432,7 +441,7 @@ def build_slide3(slide, d, k):
             p.alignment = PP_ALIGN.CENTER
         place(ch_s, y=3.56, w=1.65, h=1.0)
         center_x(ch_s, x0 + col_w / 2)
-        replace_bar(ch_s.chart, cats, vals, label_size_pt=8)
+        replace_bar(ch_s.chart, cats, vals, label_size_pt=8, axis_max=axis_max)
 
 
 # --------------------------------------------------------------------------- #
