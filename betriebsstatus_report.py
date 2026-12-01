@@ -13,8 +13,11 @@
 #  e.g. "Audi EHD Betriebsstatus 30-11-2026 - Capgemini.pptx") or a full
 #  .pptx file path.
 #  Leave a path as r"" and the script asks for it when it runs.
+#
+#  The PowerPoint template needs no path: keep it in the same folder as this
+#  script. It is found by its name ("...Betriebsstatus...JJJJ...pptx", e.g.
+#  "Audi EHD Betriebsstatus TTMMJJJJ - Capgemini.pptx").
 # =========================================================================== #
-TEMPLATE_PATH = r""
 QMETRICS_PATH = r""
 TICKETS_PATH  = r""
 OUTPUT_PATH   = r""
@@ -28,14 +31,14 @@ QMetrics export (CSV) and the SC3 ticket export (XLSX, sheets "Incidents" and
 "Requests").
 
     python betriebsstatus_report.py \
-        --template "Audi EHD Betriebsstatus TTMMJJJJ - Capgemini.pptx" \
         --qmetrics QMetrics-30Nov26.csv \
         --tickets  SC3-Tickets.xlsx \
         --output   ./reports            # folder or full .pptx path
         [--mail 176]                    # asked interactively if omitted
 
 Paths are taken from the command line, else from the FILE PATHS block at the
-top of this file, else asked for at the prompt. The number of mails is always
+top of this file, else asked for at the prompt. The template is found next to
+this script (--template overrides that). The number of mails is always
 asked for unless --mail is given.
 
 Figures
@@ -112,6 +115,28 @@ def ask_path(value, prompt, must_exist=True):
             return p
         print(f"  File not found: {p}")
         value = None
+
+
+def find_template():
+    """The template lives next to this script. Its name contains
+    "Betriebsstatus" and the date placeholder "JJJJ"; finished reports carry a
+    real date instead, so they are never picked up by mistake."""
+    folder = Path(__file__).resolve().parent
+    found = sorted(p for p in folder.glob("*.pptx")
+                   if "betriebsstatus" in p.name.lower()
+                   and "jjjj" in p.name.lower()
+                   and not p.name.startswith("~$"))      # PowerPoint lock file
+    if not found:
+        sys.exit(
+            f"No template found in {folder}\n"
+            "Put the template (e.g. 'Audi EHD Betriebsstatus TTMMJJJJ - "
+            "Capgemini.pptx') in the same folder as this script.")
+    if len(found) > 1:
+        print("  More than one template found, using the first:")
+        for p in found:
+            print(f"    {p.name}")
+    print(f"Template: {found[0].name}")
+    return found[0]
 
 
 def ask_int(value, prompt):
@@ -472,15 +497,15 @@ def build_slide3(slide, d, k):
 # --------------------------------------------------------------------------- #
 def main():
     ap = argparse.ArgumentParser(description="Audi EHD daily status deck")
-    ap.add_argument("--template", help="template .pptx")
+    ap.add_argument("--template", help="template .pptx (default: found next to this script)")
     ap.add_argument("--qmetrics", help="QMetrics .csv export")
     ap.add_argument("--tickets", help="SC3-Tickets .xlsx export")
     ap.add_argument("--output", help="output folder or .pptx file")
     ap.add_argument("--mail", help="number of mails (asked if omitted)")
     a = ap.parse_args()
 
-    template = ask_path(a.template or TEMPLATE_PATH,
-                        "Path to the PowerPoint template (.pptx): ")
+    template = (ask_path(a.template, "Path to the PowerPoint template (.pptx): ")
+                if a.template else find_template())
     qm_path = ask_path(a.qmetrics or QMETRICS_PATH,
                        "Path to the QMetrics file (.csv): ")
     tk_path = ask_path(a.tickets or TICKETS_PATH,
