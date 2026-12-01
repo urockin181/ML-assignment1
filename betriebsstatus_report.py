@@ -51,8 +51,11 @@ from pptx.util import Emu, Inches
 # --------------------------------------------------------------------------- #
 KSL2_TARGET = 90.0   # % – Tel. Erreichbarkeit
 KSL4_TARGET = 95.0   # % – Tel. Annahmequote
-OK_FILL = "D6EFDA"   # green cell on slide 3 when the target is met
-NOK_FILL = "F8D7DC"  # red cell on slide 3 when it is missed
+# Slide 3 KSL cell colours
+OK_FILL = "D6EFDA"    # light green  : target met
+WARN_FILL = "FFE0B3"  # light orange : below target, but >= WARN_LIMIT
+NOK_FILL = "F8D7DC"   # red          : below WARN_LIMIT
+WARN_LIMIT = 85.0     # %
 
 SELF_SERVICE_KEYWORD = "myServe"
 SELF_SERVICE_CATEGORY = "myServe"
@@ -231,14 +234,33 @@ def replace_bar(chart, categories, values, label_size_pt):
 
 
 def replace_gauge(chart, percent):
-    """Half-doughnut gauge: filled arc grows clockwise from the left (270°)."""
-    p = max(0.0, min(100.0, percent))
+    """Half-doughnut gauge, kept exactly as in the template (no rotation).
+
+    The doughnut starts at 12 o'clock and runs clockwise over
+    "Ist rechts" (filled), "Rest" (grey), "Ausgeblendet" (hidden lower half)
+    and "Ist links" (filled left quarter). From 50 % up this is the template's
+    own 4-point series. Below 50 % the left quarter has to be part filled, part
+    grey, so a fifth grey point "Rest links" is appended after "Ist links".
+    """
+    p = round(max(0.0, min(100.0, percent)), 2)
     data = CategoryChartData()
-    data.categories = ["Ist rechts", "Rest", "Ausgeblendet", "Ist links"]
-    data.add_series("KSL", (round(p, 2), round(100 - p, 2), 100, 0))
+    if p >= 50:
+        data.categories = ["Ist rechts", "Rest", "Ausgeblendet", "Ist links"]
+        data.add_series("KSL", (round(p - 50, 2), round(100 - p, 2), 100, 50))
+    else:
+        data.categories = ["Ist rechts", "Rest", "Ausgeblendet", "Ist links", "Rest links"]
+        data.add_series("KSL", (0, 50, 100, p, round(50 - p, 2)))
     chart.replace_data(data)
-    ang = chart._chartSpace.find(".//" + qn("c:firstSliceAng"))
-    ang.set("val", "270")
+
+    ser = chart._chartSpace.find(".//" + qn("c:ser"))
+    dpts = ser.findall(qn("c:dPt"))
+    if p < 50 and len(dpts) == 4:
+        grey = copy.deepcopy(dpts[1])            # same look as "Rest"
+        grey.find(qn("c:idx")).set("val", "4")
+        ext = grey.find(qn("c:extLst"))
+        if ext is not None:
+            grey.remove(ext)
+        dpts[3].addnext(grey)
 
 
 def place(sh, x=None, y=None, w=None, h=None):
@@ -266,6 +288,14 @@ def set_table_width(tbl_shape, width_in):
         c.width = Emu(w)
         acc += w
     tbl_shape.width = Emu(target)
+
+
+def ksl_fill(value, target):
+    if value >= target:
+        return OK_FILL
+    if value >= WARN_LIMIT:
+        return WARN_FILL
+    return NOK_FILL
 
 
 def set_notes(slide, text):
@@ -366,8 +396,9 @@ def build_slide3(slide, d, k):
     cells = shape(slide, "Table 21").table.rows[1].cells
     for cell, value, target in ((cells[0], k["ksl2"], KSL2_TARGET),
                                 (cells[1], k["ksl4"], KSL4_TARGET)):
-        set_cell_text(cell, f"{round_pct(value)} %")
-        set_cell_fill(cell, OK_FILL if value >= target else NOK_FILL)
+        shown = round_pct(value)   # colour follows the number on the slide
+        set_cell_text(cell, f"{shown} %")
+        set_cell_fill(cell, ksl_fill(shown, target))
 
     # Volumes: four equal columns across the left block
     col_w = left_w / 4
