@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""
+Audi EHD - Täglicher Betriebsstatus generator.
+
+Builds the daily status deck from the PowerPoint template, the Genesys
+QMetrics export (CSV) and the SC3 ticket export (XLSX, sheets "Incidents" and
+"Requests").
+
+    python betriebsstatus_report.py \
+        --template "Audi EHD Betriebsstatus TTMMJJJJ - Capgemini.pptx" \
+        --qmetrics QMetrics-30Nov26.csv \
+        --tickets  SC3-Tickets.xlsx \
+        --output   ./reports            # folder or full .pptx path
+        [--mail 176]                    # asked interactively if omitted
+
+Any path that is not given on the command line is asked for at the prompt.
+
+Figures
+-------
+KSL 2 - Tel. Erreichbarkeit  = sum(Handled In SLA) / sum(Answer)    (QMetrics)
+KSL 4 - Tel. Annahmequote    = sum(Answer) / sum(Offer)             (QMetrics)
+Anrufe Brutto                = sum(Answer)                          (QMetrics)
+Anrufe Netto                 = tickets whose Start Time is the report date
+Mail                         = entered by the user
+SelfService                  = tickets whose "External" contains "myServe"
+SC Volumen                   = all tickets
+(Ticket figures count both the Incidents and the Requests sheet.)
+
+The report date comes from the QMetrics file name (e.g. "QMetrics-30Nov26"
+-> 30.11.2026); if the name holds no date, the CSV's first "Interval Start".
+"""
+
+import argparse
+import copy
+import re
+import sys
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+
+import pandas as pd
+from lxml import etree
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.text import PP_ALIGN
+from pptx.oxml.ns import qn
+from pptx.util import Emu, Inches
+
+# --------------------------------------------------------------------------- #
+# Constants
+# --------------------------------------------------------------------------- #
+KSL2_TARGET = 90.0   # % – Tel. Erreichbarkeit
+KSL4_TARGET = 95.0   # % – Tel. Annahmequote
+OK_FILL = "D6EFDA"   # green cell on slide 3 when the target is met
+NOK_FILL = "F8D7DC"  # red cell on slide 3 when it is missed
+
+SELF_SERVICE_KEYWORD = "myServe"
+SELF_SERVICE_CATEGORY = "myServe"
+SC_VOLUME_CATEGORY = "Audi"
+
+WEEKDAYS_DE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag",
+               "Freitag", "Samstag", "Sonntag"]
+MONTHS = {"jan": 1, "feb": 2, "mar": 3, "mär": 3, "mrz": 3, "apr": 4,
+          "may": 5, "mai": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9,
+          "oct": 10, "okt": 10, "nov": 11, "dec": 12, "dez": 12}
+
+SLIDE_W_IN = 13.333
+MARGIN_IN = 0.3
+
+
+# --------------------------------------------------------------------------- #
+# Input helpers
+# --------------------------------------------------------------------------- #
+def ask_path(value, prompt, must_exist=True):
+    while True:
+        if not value:
+            value = input(prompt).strip()
+        value = value.strip().strip('"').strip("'")
+        p = Path(value).expanduser()
+        if not must_exist or p.exists():
+            return p
+        print(f"  File not found: {p}")
+        value = None
+
+
+def ask_int(value, prompt):
+    while True:
+        if value is None or str(value).strip() == "":
+            value = input(prompt).strip()
+        try:
+            n = int(str(value).strip())
+            if n >= 0:
+                return n
+        except ValueError:
+            pass
+        print("  Please enter a whole number >= 0.")
+        value = None
+
+
+# --------------------------------------------------------------------------- #
+# Data
+# --------------------------------------------------------------------------- #
+def report_date_from(qmetrics_path, qm):
+    """30Nov26 / 30-11-2026 / 30.11.2026 in the file name, else the CSV."""
+    name = qmetrics_path.stem
+    m = re.search(r"(\d{1,2})[\s._-]?([A-Za-zä]{3})[a-z]*[\s._-]?(\d{2,4})", name)
+    if m and m.group(2).lower() in MONTHS:
+        d, mon, y = int(m.group(1)), MONTHS[m.group(2).lower()], int(m.group(3))
+        return date(y + 2000 if y < 100 else y, mon, d)
+    m = re.search(r"(\d{1,2})[.\-_](\d{1,2})[.\-_](\d{2,4})", name)
+    if m:
+        d, mon, y = (int(g) for g in m.groups())
+        return date(y + 2000 if y < 100 else y, mon, d)
+    first = pd.to_datetime(qm["Interval Start"].dropna().iloc[0], format="mixed")
+    return first.date()
+
+
+def pct(numerator, denominator):
+    return 100.0 * numerator / denominator if denominator else 0.0
+
+
+def round_pct(value):
+    return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def load_qmetrics(path):
+    qm = pd.read_csv(path, dtype=str)
+    qm.columns = [c.strip().rstrip("*").strip() for c in qm.columns]
+
+    def total(col):
+        return pd.to_numeric(qm[col], errors="coerce").fillna(0).sum()
+
+    offer, answer, in_sla = total("Offer"), total("Answer"), total("Handled In SLA")
+    return qm, {
+        "offer": int(offer),
+        "answer": int(answer),
+        "handled_in_sla": int(in_sla),
+        "ksl2": pct(in_sla, answer),
+        "ksl4": pct(answer, offer),
+    }
+
+
+def load_tickets(path, report_date):
+    sheets = pd.read_excel(path, sheet_name=None)
+    frames = []
+    for name, df in sheets.items():
+        if "Start Time" not in df.columns:
+            print(f"  (sheet '{name}' skipped: no 'Start Time' column)")
+            continue
+        df = df.dropna(how="all").copy()
+        df["__sheet"] = name
+        frames.append(df[["Start Time", "External", "__sheet"]])
+    if not frames:
+        sys.exit("No ticket sheet with a 'Start Time' column found.")
+    t = pd.concat(frames, ignore_index=True)
+    start = pd.to_datetime(t["Start Time"], errors="coerce", dayfirst=True)
+    ext = t["External"].astype(str)
+    return {
+        "per_sheet": t["__sheet"].value_counts().to_dict(),
+        "netto": int((start.dt.date == report_date).sum()),
+        "selfservice": int(ext.str.contains(SELF_SERVICE_KEYWORD, case=False, na=False).sum()),
+        "sc_volume": int(len(t)),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# PowerPoint helpers
+# --------------------------------------------------------------------------- #
+def shape(slide, name):
+    for sh in slide.shapes:
+        if sh.name == name:
+            return sh
+    raise KeyError(f"Shape '{name}' not found on slide {slide.slide_id}")
+
+
+def set_runs(text_frame, mapping):
+    """Replace text inside runs, keeping each run's formatting."""
+    for para in text_frame.paragraphs:
+        for run in para.runs:
+            for old, new in mapping.items():
+                if old in run.text:
+                    run.text = run.text.replace(old, new)
+
+
+def set_single_text(sh, text):
+    """Put text into the first run, blank the others (formatting kept)."""
+    runs = [r for p in sh.text_frame.paragraphs for r in p.runs]
+    runs[0].text = text
+    for r in runs[1:]:
+        r.text = ""
+
+
+def set_cell_text(cell, text):
+    runs = [r for p in cell.text_frame.paragraphs for r in p.runs]
+    runs[0].text = text
+    for r in runs[1:]:
+        r.text = ""
+
+
+def set_cell_fill(cell, hex_color):
+    tcPr = cell._tc.get_or_add_tcPr()
+    fill = tcPr.find(qn("a:solidFill"))
+    if fill is None:
+        fill = etree.SubElement(tcPr, qn("a:solidFill"))
+    for child in list(fill):
+        fill.remove(child)
+    etree.SubElement(fill, qn("a:srgbClr")).set("val", hex_color)
+
+
+def replace_bar(chart, categories, values, label_size_pt):
+    data = CategoryChartData()
+    data.categories = categories
+    data.add_series("Volumen", values)
+    chart.replace_data(data)
+    # The template fixes the value-axis maximum at 1.5 x the largest bar so
+    # the data label above the bar always fits; keep that rule.
+    top = max(values) if max(values) > 0 else 1
+    scaling = chart._chartSpace.find(".//" + qn("c:valAx") + "/" + qn("c:scaling"))
+    mx = scaling.find(qn("c:max"))
+    if mx is None:
+        mx = etree.SubElement(scaling, qn("c:max"))
+    mx.set("val", str(top * 1.5))
+    # Same plot geometry and category-label size for every bar chart
+    plot_layout = chart._chartSpace.find(".//" + qn("c:plotArea") + "/" + qn("c:layout"))
+    if plot_layout is not None:
+        for child in list(plot_layout):
+            plot_layout.remove(child)
+    for rpr in chart._chartSpace.findall(
+            ".//" + qn("c:catAx") + "//" + qn("a:defRPr")):
+        rpr.set("sz", str(int(label_size_pt * 100)))
+
+
+def replace_gauge(chart, percent):
+    """Half-doughnut gauge: filled arc grows clockwise from the left (270°)."""
+    p = max(0.0, min(100.0, percent))
+    data = CategoryChartData()
+    data.categories = ["Ist rechts", "Rest", "Ausgeblendet", "Ist links"]
+    data.add_series("KSL", (round(p, 2), round(100 - p, 2), 100, 0))
+    chart.replace_data(data)
+    ang = chart._chartSpace.find(".//" + qn("c:firstSliceAng"))
+    ang.set("val", "270")
+
+
+def place(sh, x=None, y=None, w=None, h=None):
+    if x is not None:
+        sh.left = Inches(x)
+    if y is not None:
+        sh.top = Inches(y)
+    if w is not None:
+        sh.width = Inches(w)
+    if h is not None:
+        sh.height = Inches(h)
+
+
+def center_x(sh, cx):
+    sh.left = Emu(int(Inches(cx) - sh.width / 2))
+
+
+def set_table_width(tbl_shape, width_in):
+    cols = tbl_shape.table.columns
+    total = sum(c.width for c in cols)
+    target = int(Inches(width_in))
+    acc = 0
+    for i, c in enumerate(cols):
+        w = target - acc if i == len(cols) - 1 else int(c.width * target / total)
+        c.width = Emu(w)
+        acc += w
+    tbl_shape.width = Emu(target)
+
+
+def set_notes(slide, text):
+    slide.notes_slide.notes_text_frame.text = text
+
+
+# --------------------------------------------------------------------------- #
+# Slide builders
+# --------------------------------------------------------------------------- #
+def build_slide1(slide, d):
+    set_runs(shape(slide, "Text Placeholder 17").text_frame,
+             {"DD/MM/YYYY": d.strftime("%d/%m/%Y")})
+
+
+def header_common(slide, d):
+    weekday = WEEKDAYS_DE[d.weekday()]
+    tb = shape(slide, "TextBox 19")
+    runs = tb.text_frame.paragraphs[0].runs
+    runs[-1].text = f"{weekday}, {d.strftime('%d.%m.%Y')}"
+    footer = shape(slide, "Footer Placeholder 17")
+    for r in footer.text_frame.paragraphs[0].runs:
+        r.text = re.sub(r"\d{2}\.\d{2}\.\d{4}", d.strftime("%d.%m.%Y"), r.text)
+    # Title and date line on the same left margin as the content
+    place(shape(slide, "Title 4"), x=MARGIN_IN, w=SLIDE_W_IN - 2 * MARGIN_IN)
+    place(tb, x=MARGIN_IN)
+
+
+def build_slide2(slide, d, k):
+    header_common(slide, d)
+    content_w = SLIDE_W_IN - 2 * MARGIN_IN
+
+    # ---- KSL gauges: same size, same height, mirrored around the centre ----
+    gauges = [
+        ("TextBox 20", "Chart 21", "TextBox 22", "TextBox 23", k["ksl2"]),
+        ("TextBox 24", "Chart 25", "TextBox 26", "TextBox 27", k["ksl4"]),
+    ]
+    for i, (lbl, ch, val, goal, value) in enumerate(gauges):
+        cx = MARGIN_IN + content_w * (0.25 if i == 0 else 0.75)
+        lbl_s, ch_s, val_s, goal_s = (shape(slide, n) for n in (lbl, ch, val, goal))
+        place(lbl_s, y=1.36, w=3.0, h=0.3)
+        place(ch_s, y=1.57, w=2.08, h=2.08)
+        place(val_s, y=2.31, w=1.6, h=0.3)
+        place(goal_s, y=2.74, w=2.0, h=0.3)
+        for s in (lbl_s, ch_s, val_s, goal_s):
+            center_x(s, cx)
+        replace_gauge(ch_s.chart, value)
+        set_single_text(val_s, f"{round_pct(value)} %")
+
+    # ---- Volumes: four equal columns, Tagesvolumen = 3, SC Volumen = 1 ----
+    gap = 0.3
+    col_w = (content_w - 3 * gap) / 4
+    col_x = [MARGIN_IN + i * (col_w + gap) for i in range(4)]
+    place(shape(slide, "TextBox 36"), x=col_x[0], y=3.35, w=3 * col_w + 2 * gap, h=0.35)
+    place(shape(slide, "TextBox 37"), x=col_x[3], y=3.35, w=col_w, h=0.35)
+
+    columns = [
+        ("TextBox 38", "Chart 39", ["Brutto", "Netto"], [k["answer"], k["netto"]]),
+        ("TextBox 42", "Chart 43", ["Netto"], [k["mail"]]),
+        ("TextBox 44", "Chart 45", [SELF_SERVICE_CATEGORY], [k["selfservice"]]),
+        ("TextBox 48", "Chart 9", [SC_VOLUME_CATEGORY], [k["sc_volume"]]),
+    ]
+    for i, (lbl, ch, cats, vals) in enumerate(columns):
+        lbl_s, ch_s = shape(slide, lbl), shape(slide, ch)
+        place(lbl_s, x=col_x[i], y=3.80, w=col_w, h=0.27)
+        place(ch_s, y=4.10, w=1.8, h=1.02)
+        center_x(ch_s, col_x[i] + col_w / 2)
+        replace_bar(ch_s.chart, cats, vals, label_size_pt=9)
+
+    # ---- Definitions: one row grid, labels and texts on the same baseline ----
+    pairs = [("TextBox 51", "TextBox 52"), ("TextBox 53", "TextBox 54"),
+             ("TextBox 55", "TextBox 56"), ("TextBox 57", "TextBox 58"),
+             ("TextBox 59", "TextBox 60"), ("TextBox 61", "TextBox 62"),
+             ("TextBox 63", "TextBox 64")]
+    for i, (a, b) in enumerate(pairs):
+        y = 5.76 + i * 0.195
+        h = 0.18 if i < len(pairs) - 1 else 0.54
+        place(shape(slide, a), x=MARGIN_IN, y=y, w=3.05, h=h)
+        place(shape(slide, b), x=3.4, y=y, w=SLIDE_W_IN - MARGIN_IN - 3.4, h=h)
+    place(shape(slide, "TextBox 50"), x=MARGIN_IN, w=content_w)
+
+
+def build_slide3(slide, d, k):
+    header_common(slide, d)
+    left_w, right_w, gap = 9.1, 3.4, 0.3
+    margin = (SLIDE_W_IN - left_w - right_w - gap) / 2
+    left_x, right_x = margin, margin + left_w + gap
+
+    for name in ("Table 20", "Table 21", "Table 22", "Table 37",
+                 "Table 38", "Table 39", "Table 40"):
+        tbl = shape(slide, name)
+        set_table_width(tbl, left_w)
+        place(tbl, x=left_x)
+    place(shape(slide, "Table 41"), x=right_x)
+    set_table_width(shape(slide, "Table 41"), right_w)
+    place(shape(slide, "TextBox 42"), x=right_x + 0.04, w=right_w - 0.08)
+
+    # KSL values + traffic-light fill
+    cells = shape(slide, "Table 21").table.rows[1].cells
+    for cell, value, target in ((cells[0], k["ksl2"], KSL2_TARGET),
+                                (cells[1], k["ksl4"], KSL4_TARGET)):
+        set_cell_text(cell, f"{round_pct(value)} %")
+        set_cell_fill(cell, OK_FILL if value >= target else NOK_FILL)
+
+    # Volumes: four equal columns across the left block
+    col_w = left_w / 4
+    columns = [
+        ("TextBox 23", "Chart 24", ["Brutto", "Netto"], [k["answer"], k["netto"]]),
+        ("TextBox 27", "Chart 3", ["Netto"], [k["mail"]]),
+        ("TextBox 29", "Chart 30", [SELF_SERVICE_CATEGORY], [k["selfservice"]]),
+        ("TextBox 33", "Chart 34", [SC_VOLUME_CATEGORY], [k["sc_volume"]]),
+    ]
+    for i, (lbl, ch, cats, vals) in enumerate(columns):
+        x0 = left_x + i * col_w
+        lbl_s, ch_s = shape(slide, lbl), shape(slide, ch)
+        place(lbl_s, x=x0, y=3.17, w=col_w, h=0.28)
+        for p in lbl_s.text_frame.paragraphs:
+            p.alignment = PP_ALIGN.CENTER
+        place(ch_s, y=3.56, w=1.65, h=1.0)
+        center_x(ch_s, x0 + col_w / 2)
+        replace_bar(ch_s.chart, cats, vals, label_size_pt=8)
+
+
+# --------------------------------------------------------------------------- #
+# Main
+# --------------------------------------------------------------------------- #
+def main():
+    ap = argparse.ArgumentParser(description="Audi EHD daily status deck")
+    ap.add_argument("--template", help="template .pptx")
+    ap.add_argument("--qmetrics", help="QMetrics .csv export")
+    ap.add_argument("--tickets", help="SC3-Tickets .xlsx export")
+    ap.add_argument("--output", help="output folder or .pptx file")
+    ap.add_argument("--mail", help="number of mails (asked if omitted)")
+    a = ap.parse_args()
+
+    template = ask_path(a.template, "Path to the PowerPoint template (.pptx): ")
+    qm_path = ask_path(a.qmetrics, "Path to the QMetrics file (.csv): ")
+    tk_path = ask_path(a.tickets, "Path to the SC3-Tickets file (.xlsx): ")
+    out_arg = ask_path(a.output, "Output folder (or full .pptx path): ", must_exist=False)
+
+    qm, k = load_qmetrics(qm_path)
+    d = report_date_from(qm_path, qm)
+    print(f"Report date: {WEEKDAYS_DE[d.weekday()]}, {d:%d.%m.%Y}")
+
+    k.update(load_tickets(tk_path, d))
+    k["mail"] = ask_int(a.mail, f"Number of mails for {d:%d.%m.%Y}: ")
+
+    out_name = template.name
+    for token in ("TT-MM-JJJJ", "TTMMJJJJ"):
+        out_name = out_name.replace(token, d.strftime("%d-%m-%Y"))
+    if out_name == template.name:
+        out_name = f"Audi_EHD_Betriebsstatus_{d:%d-%m-%Y}_-_Capgemini.pptx"
+    out_path = out_arg if out_arg.suffix.lower() == ".pptx" else out_arg / out_name
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    prs = Presentation(template)
+    s1, s2, s3 = prs.slides[0], prs.slides[1], prs.slides[2]
+    build_slide1(s1, d)
+    build_slide2(s2, d, k)
+    build_slide3(s3, d, k)
+
+    src = (f"Quellen: {qm_path.name} (KSL, Anrufe Brutto), {tk_path.name} "
+           f"(Anrufe Netto, SelfService, SC Volumen); Mail manuell eingegeben. "
+           f"Generiert am {datetime.now():%d.%m.%Y %H:%M}.")
+    set_notes(s2, src)
+    set_notes(s3, src)
+    prs.save(out_path)
+
+    print(f"""
+  KSL 2 Tel. Erreichbarkeit : {k['handled_in_sla']}/{k['answer']} = {k['ksl2']:.2f} %  (Ziel {KSL2_TARGET:.0f} %)
+  KSL 4 Tel. Annahmequote   : {k['answer']}/{k['offer']} = {k['ksl4']:.2f} %  (Ziel {KSL4_TARGET:.0f} %)
+  Anrufe Brutto / Netto     : {k['answer']} / {k['netto']}
+  Mail                      : {k['mail']}
+  SelfService (myServe)     : {k['selfservice']}
+  SC Volumen                : {k['sc_volume']}  {k['per_sheet']}
+
+Saved: {out_path}""")
+
+
+if __name__ == "__main__":
+    main()
