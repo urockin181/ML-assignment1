@@ -1,4 +1,25 @@
 #!/usr/bin/env python3
+
+# =========================================================================== #
+#  FILE PATHS - paste your paths here
+#
+#  In Windows Explorer right-click the file -> "Copy as path"
+#  (Windows 10: Shift + right-click). Then on the matching line below, select
+#  the two empty quotes "" and paste over them - the paste brings its own
+#  quotes. Keep the  r  in front, so the line looks like
+#      QMETRICS_PATH = r"C:\Users\me\Downloads\QMetrics-30Nov26.csv"
+#
+#  OUTPUT_PATH can be a folder (the file name is created automatically,
+#  e.g. "Audi EHD Betriebsstatus 30-11-2026 - Capgemini.pptx") or a full
+#  .pptx file path.
+#  Leave a path as r"" and the script asks for it when it runs.
+# =========================================================================== #
+TEMPLATE_PATH = r""
+QMETRICS_PATH = r""
+TICKETS_PATH  = r""
+OUTPUT_PATH   = r""
+# =========================================================================== #
+
 """
 Audi EHD - Täglicher Betriebsstatus generator.
 
@@ -13,7 +34,9 @@ QMetrics export (CSV) and the SC3 ticket export (XLSX, sheets "Incidents" and
         --output   ./reports            # folder or full .pptx path
         [--mail 176]                    # asked interactively if omitted
 
-Any path that is not given on the command line is asked for at the prompt.
+Paths are taken from the command line, else from the FILE PATHS block at the
+top of this file, else asked for at the prompt. The number of mails is always
+asked for unless --mail is given.
 
 Figures
 -------
@@ -456,10 +479,14 @@ def main():
     ap.add_argument("--mail", help="number of mails (asked if omitted)")
     a = ap.parse_args()
 
-    template = ask_path(a.template, "Path to the PowerPoint template (.pptx): ")
-    qm_path = ask_path(a.qmetrics, "Path to the QMetrics file (.csv): ")
-    tk_path = ask_path(a.tickets, "Path to the SC3-Tickets file (.xlsx): ")
-    out_arg = ask_path(a.output, "Output folder (or full .pptx path): ", must_exist=False)
+    template = ask_path(a.template or TEMPLATE_PATH,
+                        "Path to the PowerPoint template (.pptx): ")
+    qm_path = ask_path(a.qmetrics or QMETRICS_PATH,
+                       "Path to the QMetrics file (.csv): ")
+    tk_path = ask_path(a.tickets or TICKETS_PATH,
+                       "Path to the SC3-Tickets file (.xlsx): ")
+    out_arg = ask_path(a.output or OUTPUT_PATH,
+                       "Output folder (or full .pptx path): ", must_exist=False)
 
     qm, k = load_qmetrics(qm_path)
     d = report_date_from(qm_path, qm)
