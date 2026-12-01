@@ -58,7 +58,7 @@ NOK_FILL = "F8D7DC"   # red          : below WARN_LIMIT
 WARN_LIMIT = 85.0     # %
 
 KSL_DECIMALS = 2      # decimal places for KSL 2 / KSL 4
-BAR_HEADROOM = 1.2    # axis max = largest bar on the slide x this factor
+BAR_HEADROOM = 1.15   # axis max = largest bar on the slide x this factor
 GAUGE_VALUE_PT = 12   # font size of the % value inside the slide-2 gauges
 DECIMAL_SEP = ","     # German decimal comma; set to "." for 98.50 %
 
@@ -384,7 +384,7 @@ def build_slide2(slide, d, k):
     for i, (lbl, ch, cats, vals) in enumerate(columns):
         lbl_s, ch_s = shape(slide, lbl), shape(slide, ch)
         place(lbl_s, x=col_x[i], y=3.80, w=col_w, h=0.27)
-        place(ch_s, y=4.10, w=1.8, h=1.02)
+        place(ch_s, y=4.05, w=1.8, h=1.25)
         center_x(ch_s, col_x[i] + col_w / 2)
         replace_bar(ch_s.chart, cats, vals, label_size_pt=9, axis_max=axis_max)
 
@@ -439,7 +439,7 @@ def build_slide3(slide, d, k):
         place(lbl_s, x=x0, y=3.17, w=col_w, h=0.28)
         for p in lbl_s.text_frame.paragraphs:
             p.alignment = PP_ALIGN.CENTER
-        place(ch_s, y=3.56, w=1.65, h=1.0)
+        place(ch_s, y=3.45, w=1.65, h=1.28)
         center_x(ch_s, x0 + col_w / 2)
         replace_bar(ch_s.chart, cats, vals, label_size_pt=8, axis_max=axis_max)
 
