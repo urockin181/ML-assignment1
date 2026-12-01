@@ -3,11 +3,15 @@
 # =========================================================================== #
 #  FILE PATHS - paste your paths here
 #
-#  In Windows Explorer right-click the file -> "Copy as path"
+#  In Windows Explorer right-click the folder -> "Copy as path"
 #  (Windows 10: Shift + right-click). Then on the matching line below, select
 #  the two empty quotes "" and paste over them - the paste brings its own
 #  quotes. Keep the  r  in front, so the line looks like
-#      QMETRICS_PATH = r"C:\Users\me\Downloads\QMetrics-30Nov26.csv"
+#      DATA_FOLDER = r"C:\Users\me\Betriebsstatus\data"
+#
+#  DATA_FOLDER must contain exactly one .csv (the QMetrics export, e.g.
+#  "QMetrics-30Nov26.csv" - the report date is read from its name) and
+#  exactly one .xlsx (the SC3-Tickets export).
 #
 #  OUTPUT_PATH can be a folder (the file name is created automatically,
 #  e.g. "Audi EHD Betriebsstatus 30-11-2026 - Capgemini.pptx") or a full
@@ -18,9 +22,8 @@
 #  script. It is found by its name ("...Betriebsstatus...JJJJ...pptx", e.g.
 #  "Audi EHD Betriebsstatus TTMMJJJJ - Capgemini.pptx").
 # =========================================================================== #
-QMETRICS_PATH = r""
-TICKETS_PATH  = r""
-OUTPUT_PATH   = r""
+DATA_FOLDER = r""
+OUTPUT_PATH = r""
 # =========================================================================== #
 
 """
@@ -31,12 +34,11 @@ QMetrics export (CSV) and the SC3 ticket export (XLSX, sheets "Incidents" and
 "Requests").
 
     python betriebsstatus_report.py \
-        --qmetrics QMetrics-30Nov26.csv \
-        --tickets  SC3-Tickets.xlsx \
+        --data     ./data               # folder: 1 QMetrics .csv + 1 SC3 .xlsx
         --output   ./reports            # folder or full .pptx path
         [--mail 176]                    # asked interactively if omitted
 
-Paths are taken from the command line, else from the FILE PATHS block at the
+Folders are taken from the command line, else from the FILE PATHS block at the
 top of this file, else asked for at the prompt. The template is found next to
 this script (--template overrides that). The number of mails is always
 asked for unless --mail is given.
@@ -115,6 +117,32 @@ def ask_path(value, prompt, must_exist=True):
             return p
         print(f"  File not found: {p}")
         value = None
+
+
+def ask_folder(value, prompt):
+    while True:
+        p = ask_path(value, prompt)
+        if p.is_dir():
+            return p
+        print(f"  Not a folder: {p}")
+        value = None
+
+
+def find_data_files(folder):
+    """Exactly one .csv (QMetrics) and one .xlsx (SC3-Tickets) in the folder.
+    Excel's "~$..." lock files (present while a file is open) are ignored."""
+    def pick(ext, what):
+        files = sorted(p for p in folder.glob(f"*{ext}")
+                       if p.is_file() and not p.name.startswith("~$"))
+        if len(files) == 1:
+            print(f"{what}: {files[0].name}")
+            return files[0]
+        if not files:
+            sys.exit(f"No {ext} file ({what}) found in {folder}")
+        names = "\n".join(f"    {p.name}" for p in files)
+        sys.exit(f"{len(files)} {ext} files found in {folder}, expected one "
+                 f"({what}):\n{names}\nLeave only today's file in the folder.")
+    return pick(".csv", "QMetrics"), pick(".xlsx", "SC3-Tickets")
 
 
 def find_template():
@@ -498,18 +526,16 @@ def build_slide3(slide, d, k):
 def main():
     ap = argparse.ArgumentParser(description="Audi EHD daily status deck")
     ap.add_argument("--template", help="template .pptx (default: found next to this script)")
-    ap.add_argument("--qmetrics", help="QMetrics .csv export")
-    ap.add_argument("--tickets", help="SC3-Tickets .xlsx export")
+    ap.add_argument("--data", help="folder with the QMetrics .csv and the SC3-Tickets .xlsx")
     ap.add_argument("--output", help="output folder or .pptx file")
     ap.add_argument("--mail", help="number of mails (asked if omitted)")
     a = ap.parse_args()
 
     template = (ask_path(a.template, "Path to the PowerPoint template (.pptx): ")
                 if a.template else find_template())
-    qm_path = ask_path(a.qmetrics or QMETRICS_PATH,
-                       "Path to the QMetrics file (.csv): ")
-    tk_path = ask_path(a.tickets or TICKETS_PATH,
-                       "Path to the SC3-Tickets file (.xlsx): ")
+    data_dir = ask_folder(a.data or DATA_FOLDER,
+                          "Data folder (QMetrics .csv + SC3-Tickets .xlsx): ")
+    qm_path, tk_path = find_data_files(data_dir)
     out_arg = ask_path(a.output or OUTPUT_PATH,
                        "Output folder (or full .pptx path): ", must_exist=False)
 
