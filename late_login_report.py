@@ -14,18 +14,10 @@ Output columns:
 scheduled start time.
 
 Usage:
-    python late_login_report.py <schedule.xlsx> <status.csv> [more status.csv ...] [-o output.xlsx]
-
-    e.g.
-    python late_login_report.py "C:/Reports/Schedule Dec.xlsx" \
-        "C:/Reports/2026-12-01 Agent Status Summary.csv" -o "C:/Reports/Late_Login_Report.xlsx"
-
-If the paths are not given on the command line, the script asks for them.
-Several status CSVs (one per day) can be passed; each one is matched against
-the schedule column for its own "Interval Start" date.
+    1. Set SCHEDULE_PATH, STATUS_PATH and OUTPUT_PATH below.
+    2. Run:  python late_login_report.py
 """
 
-import argparse
 import csv
 import os
 import re
@@ -35,6 +27,18 @@ from difflib import SequenceMatcher
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+
+# --------------------------------------------------------------------------- #
+# File paths - edit these
+# --------------------------------------------------------------------------- #
+# By default the files are expected in the same folder as this script.
+# To use another location, replace with a full path, e.g.
+#   SCHEDULE_PATH = r"C:\Users\me\Reports\Schedule Dec.xlsx"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+SCHEDULE_PATH = os.path.join(SCRIPT_DIR, "Schedule Dec.xlsx")
+STATUS_PATH = os.path.join(SCRIPT_DIR, "2026-12-01 Agent Status Summary.csv")
+OUTPUT_PATH = os.path.join(SCRIPT_DIR, "Late_Login_Report.xlsx")
 
 ROLE_FILTER = "L1 Agent"
 TOKEN_SIMILARITY = 0.8  # how close two name parts must be to count as equal
@@ -337,42 +341,20 @@ def write_report(rows, output_path):
     wb.save(output_path)
 
 
-def ask_path(prompt):
-    """Ask for a file path until an existing file is given."""
-    while True:
-        path = input(prompt).strip().strip('"').strip("'")
-        if os.path.isfile(path):
-            return path
-        print(f"  File not found: {path}")
-
-
 def main():
-    p = argparse.ArgumentParser(
-        description="L1 Agent scheduled start vs actual login report")
-    p.add_argument("schedule_path", nargs="?",
-                   help="path to the schedule workbook (e.g. 'Schedule Dec.xlsx')")
-    p.add_argument("status_paths", nargs="*",
-                   help="path(s) to Agent Status Summary CSV file(s)")
-    p.add_argument("-o", "--output", default="Late_Login_Report.xlsx",
-                   help="path of the Excel report to create")
-    args = p.parse_args()
-
-    # Prompt for any path not given on the command line
-    schedule_path = args.schedule_path or ask_path("Path to schedule Excel file: ")
-    status_paths = args.status_paths or [ask_path("Path to Agent Status Summary CSV file: ")]
-
-    for path in [schedule_path, *status_paths]:
+    for path in (SCHEDULE_PATH, STATUS_PATH):
         if not os.path.isfile(path):
-            p.error(f"file not found: {path}")
+            raise SystemExit(f"File not found: {path}\n"
+                             "Check SCHEDULE_PATH / STATUS_PATH at the top of the script.")
 
-    schedule = read_schedule(schedule_path)
-    rows = build_rows(schedule, status_paths)
-    write_report(rows, args.output)
+    schedule = read_schedule(SCHEDULE_PATH)
+    rows = build_rows(schedule, [STATUS_PATH])
+    write_report(rows, OUTPUT_PATH)
 
     late = sum(r["status"] == "Late" for r in rows)
     on_time = sum(r["status"] == "On Time" for r in rows)
     print(f"L1 Agents: {len(schedule)} | rows: {len(rows)} | late: {late} | on time: {on_time}")
-    print(f"Report saved to {os.path.abspath(args.output)}")
+    print(f"Report saved to {OUTPUT_PATH}")
     for r in rows:
         if r["note"] not in ("Exact", "Manual override"):
             print(f"  [{r['note']}] {r['name']} -> {r['sys_name'] or '-'}")
