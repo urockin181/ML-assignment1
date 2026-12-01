@@ -3,18 +3,25 @@ Late Login Report
 =================
 
 Compares the scheduled shift start of every L1 Agent (from the schedule workbook)
-with the actual "Log In" time recorded in the Agent Status Summary export(s),
+with the actual "Log In" time recorded in the Agent Status Summary export,
 and writes an Excel report.
+
+Input files:
+    - Schedule workbook        (Name | Role | one column per date)
+    - Agent Status Summary CSV (Interval Start, Agent Name, Log In, ...)
+    - Names Verification file  (Agent Name | System Agent Name) - maps schedule
+      names to the name used in the system when the two are spelled differently.
 
 Output columns:
     Date | Agent Name | System Agent Name | Scheduled Start | Actual Login |
-    Status | Late (Minutes)
+    Logged In Late? | Late (Minutes)
 
 "Actual Login" cells are highlighted red when the agent logged in after the
-scheduled start time.
+scheduled start time. When the system has no matching agent or no login time,
+those cells are left blank.
 
 Usage:
-    1. Set SCHEDULE_PATH, STATUS_PATH and OUTPUT_PATH below.
+    1. Set SCHEDULE_PATH, STATUS_PATH, NAMES_PATH and OUTPUT_PATH below.
     2. Run:  python late_login_report.py
 """
 
@@ -22,7 +29,6 @@ import csv
 import os
 import re
 from datetime import datetime, date, time
-from difflib import SequenceMatcher
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -38,16 +44,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SCHEDULE_PATH = os.path.join(SCRIPT_DIR, "Schedule Dec.xlsx")
 STATUS_PATH = os.path.join(SCRIPT_DIR, "2026-12-01 Agent Status Summary.csv")
+NAMES_PATH = os.path.join(SCRIPT_DIR, "Names-Verification.xlsx")
 OUTPUT_PATH = os.path.join(SCRIPT_DIR, "Late_Login_Report.xlsx")
 
 ROLE_FILTER = "L1 Agent"
-TOKEN_SIMILARITY = 0.8  # how close two name parts must be to count as equal
-
-# If the automatic name matching picks the wrong person (or nobody), map the
-# schedule name to the exact "Agent Name" from the status CSV here.
-NAME_OVERRIDES = {
-    # "Schedule Name": "Agent Name In Status File",
-}
 
 
 # --------------------------------------------------------------------------- #
@@ -67,99 +67,23 @@ def name_tokens(name):
     return tokens
 
 
-def similar(a, b):
-    return SequenceMatcher(None, a, b).ratio()
+def norm_name(name):
+    """Normalised key used to compare names."""
+    return " ".join(name_tokens(name))
 
 
-def token_match_score(sched_tokens, sys_tokens):
-    """Every schedule token must match a different system token (order-free).
-    Returns the average similarity, or None if not all tokens are matched."""
-    available = list(sys_tokens)
-    scores = []
-    for t in sched_tokens:
-        best, best_score = None, 0.0
-        for s in available:
-            sc = similar(t, s)
-            if sc > best_score:
-                best, best_score = s, sc
-        if best is None or best_score < TOKEN_SIMILARITY:
-            return None
-        available.remove(best)
-        scores.append(best_score)
-    return sum(scores) / len(scores)
+def resolve_names(schedule_names, system_names, verified):
+    """Map each schedule name to its system name.
 
-
-def resolve_names(schedule_names, system_names, skills=None):
-    """Match schedule names to status-file names one-to-one.
-
-    Passes run from strongest to weakest, and a system name that is already
-    taken cannot be reused:
-      1. manual override   2. exact (ignoring case/hyphens/'el ')
-      3. fuzzy, order-independent name parts
-      4. first name only (when it is unique on both sides, and the system agent
-         has the main L1 skill - the skill most common among agents matched
-         in passes 1-3)
-    Returns {schedule_name: (system_name or None, match_note)}.
+    1. Names Verification file (schedule name -> system name)
+    2. Otherwise the same name in the system (ignoring case, hyphens, 'el ')
+    Returns {schedule_name: system_name or None}.
     """
-    result, taken = {}, set()
-    sys_tokens = {n: name_tokens(n) for n in system_names}
-
-    def claim(sched, sys_name, note):
-        result[sched] = (sys_name, note)
-        taken.add(sys_name)
-
-    # 1. Manual overrides
+    sys_by_norm = {norm_name(n): n for n in system_names}
+    result = {}
     for sched in schedule_names:
-        if sched in NAME_OVERRIDES:
-            claim(sched, NAME_OVERRIDES[sched], "Manual override")
-
-    # 2. Exact (normalised)
-    by_norm = {" ".join(t): n for n, t in sys_tokens.items()}
-    for sched in schedule_names:
-        if sched in result:
-            continue
-        sys_name = by_norm.get(" ".join(name_tokens(sched)))
-        if sys_name and sys_name not in taken:
-            claim(sched, sys_name, "Exact")
-
-    # 3. Fuzzy - best-scoring pairs claimed first
-    pairs = []
-    for sched in schedule_names:
-        if sched in result:
-            continue
-        toks = name_tokens(sched)
-        for n, st in sys_tokens.items():
-            if n in taken:
-                continue
-            score = token_match_score(toks, st)
-            if score is not None:
-                pairs.append((-score, len(st) - len(toks), sched, n))
-    for _, _, sched, n in sorted(pairs):
-        if sched not in result and n not in taken:
-            claim(sched, n, "Fuzzy - please verify")
-
-    # 4. First name only, when unique among the still-unmatched names
-    skills = skills or {}
-    skill_count = {}
-    for n in taken:
-        for sk in skills.get(n, []):
-            skill_count[sk] = skill_count.get(sk, 0) + 1
-    main_skill = max(skill_count, key=skill_count.get) if skill_count else None
-
-    pending = [s for s in schedule_names if s not in result]
-    free = [n for n in system_names if n not in taken
-            and (main_skill is None or main_skill in skills.get(n, []))]
-    for sched in pending:
-        first = name_tokens(sched)[:1]
-        if not first:
-            continue
-        same_sched = [s for s in pending if name_tokens(s)[:1] == first]
-        same_sys = [n for n in free if sys_tokens[n][:1] == first]
-        if len(same_sched) == 1 and len(same_sys) == 1:
-            claim(sched, same_sys[0], "First name only - please verify")
-
-    for sched in schedule_names:
-        result.setdefault(sched, (None, "Not found in status file"))
+        target = verified.get(norm_name(sched), sched)
+        result[sched] = sys_by_norm.get(norm_name(target))
     return result
 
 
@@ -207,6 +131,26 @@ def read_schedule(path):
     return agents
 
 
+def read_names_verification(path):
+    """Returns {normalised schedule name: system name} from the verification file."""
+    wb = load_workbook(path, data_only=True)
+    mapping = {}
+    for ws in wb.worksheets:
+        name_col = sys_col = None
+        for row in ws.iter_rows():
+            if name_col is None:
+                headers = {str(c.value or "").strip().lower(): c.column for c in row}
+                if "agent name" in headers and "system agent name" in headers:
+                    name_col = headers["agent name"]
+                    sys_col = headers["system agent name"]
+                continue
+            sched = row[name_col - 1].value
+            system = row[sys_col - 1].value
+            if sched and system:
+                mapping[norm_name(sched)] = str(system).strip()
+    return mapping
+
+
 def parse_shift_start(value):
     """'07:00-16:00' -> time(7, 0). Returns None for 'Off', 'Annual', blanks, etc."""
     if value is None:
@@ -234,9 +178,8 @@ def parse_status_datetime(value):
 
 
 def read_status(path):
-    """Returns (interval_date, {agent_name: login_datetime_or_None},
-    {agent_name: [skills]})."""
-    logins, skills, interval_date = {}, {}, None
+    """Returns (interval_date, {agent_name: login_datetime_or_None})."""
+    logins, interval_date = {}, None
     with open(path, newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             if interval_date is None:
@@ -245,50 +188,41 @@ def read_status(path):
             name = (row.get("Agent Name") or "").strip()
             if name:
                 logins[name] = parse_status_datetime(row.get("Log In"))
-                skills[name] = [x.strip() for x in (row.get("Skills") or "").split(";") if x.strip()]
-    return interval_date, logins, skills
+    return interval_date, logins
 
 
 # --------------------------------------------------------------------------- #
 # Report
 # --------------------------------------------------------------------------- #
-def build_rows(schedule, status_files):
+def build_rows(schedule, status_path, verified):
+    report_date, logins = read_status(status_path)
+    matches = resolve_names([a["name"] for a in schedule], list(logins), verified)
+
     rows = []
-    for path in status_files:
-        report_date, logins, skills = read_status(path)
-        matches = resolve_names([a["name"] for a in schedule], list(logins), skills)
+    for agent in schedule:
+        shift_value = agent["shifts"].get(report_date)
+        start = parse_shift_start(shift_value)
+        sys_name = matches[agent["name"]]
+        login_dt = logins.get(sys_name) if sys_name else None
 
-        for agent in schedule:
-            shift_value = agent["shifts"].get(report_date)
-            start = parse_shift_start(shift_value)
-            sys_name, note = matches[agent["name"]]
-            login_dt = logins.get(sys_name) if sys_name else None
-
-            late_minutes = None
-            if start is None:
-                status = str(shift_value).strip() if shift_value else "Not Scheduled"
-            elif sys_name is None:
-                status = "Agent Not Found"
-            elif login_dt is None:
-                status = "No Login"
+        late_flag, late_minutes = None, None
+        if start is not None and login_dt is not None:
+            diff = (login_dt - datetime.combine(report_date, start)).total_seconds() / 60
+            if diff > 0:
+                late_flag, late_minutes = "Yes", int(round(diff))
             else:
-                scheduled_dt = datetime.combine(report_date, start)
-                diff = (login_dt - scheduled_dt).total_seconds() / 60
-                if diff > 0:
-                    status, late_minutes = "Late", int(round(diff))
-                else:
-                    status, late_minutes = "On Time", 0
+                late_flag, late_minutes = "No", 0
 
-            rows.append({
-                "date": report_date,
-                "name": agent["name"],
-                "sys_name": sys_name or "",
-                "note": note,
-                "start": start,
-                "login": login_dt.time() if login_dt else None,
-                "status": status,
-                "late": late_minutes,
-            })
+        rows.append({
+            "date": report_date,
+            "name": agent["name"],
+            "sys_name": sys_name,
+            # show 'Annual', 'Sick', etc. as-is when there is no shift time
+            "start": start if start is not None else (shift_value or None),
+            "login": login_dt.time() if login_dt else None,
+            "late_flag": late_flag,
+            "late": late_minutes,
+        })
     return rows
 
 
@@ -297,8 +231,8 @@ def write_report(rows, output_path):
     ws = wb.active
     ws.title = "Login vs Schedule"
 
-    headers = ["Date", "Agent Name", "System Agent Name", "Name Match",
-               "Scheduled Start", "Actual Login", "Logged In Late?", "Late (Minutes)"]
+    headers = ["Date", "Agent Name", "System Agent Name", "Scheduled Start",
+               "Actual Login", "Logged In Late?", "Late (Minutes)"]
     ws.append(headers)
 
     header_fill = PatternFill("solid", fgColor="1F4E78")
@@ -314,25 +248,21 @@ def write_report(rows, output_path):
         c.border = border
 
     for r in rows:
-        is_late = r["status"] == "Late"
-        ws.append([
-            r["date"], r["name"], r["sys_name"], r["note"], r["start"], r["login"],
-            "Yes" if is_late else ("No" if r["status"] == "On Time" else r["status"]),
-            r["late"],
-        ])
+        ws.append([r["date"], r["name"], r["sys_name"], r["start"],
+                   r["login"], r["late_flag"], r["late"]])
         i = ws.max_row
         ws.cell(i, 1).number_format = "dd-mmm-yyyy"
+        ws.cell(i, 4).number_format = "hh:mm"
         ws.cell(i, 5).number_format = "hh:mm"
-        ws.cell(i, 6).number_format = "hh:mm"
         for col in range(1, len(headers) + 1):
             ws.cell(i, col).border = border
-            if col not in (2, 3, 4):
+            if col not in (2, 3):
                 ws.cell(i, col).alignment = Alignment(horizontal="center")
-        if is_late:
-            ws.cell(i, 6).fill = red_fill
-            ws.cell(i, 6).font = red_font
+        if r["late_flag"] == "Yes":
+            ws.cell(i, 5).fill = red_fill
+            ws.cell(i, 5).font = red_font
 
-    widths = [14, 26, 32, 30, 16, 14, 16, 15]
+    widths = [14, 26, 32, 16, 14, 16, 15]
     for idx, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(idx)].width = w
     ws.freeze_panes = "A2"
@@ -342,22 +272,27 @@ def write_report(rows, output_path):
 
 
 def main():
-    for path in (SCHEDULE_PATH, STATUS_PATH):
+    for path in (SCHEDULE_PATH, STATUS_PATH, NAMES_PATH):
         if not os.path.isfile(path):
             raise SystemExit(f"File not found: {path}\n"
-                             "Check SCHEDULE_PATH / STATUS_PATH at the top of the script.")
+                             "Check the paths at the top of the script.")
 
     schedule = read_schedule(SCHEDULE_PATH)
-    rows = build_rows(schedule, [STATUS_PATH])
+    verified = read_names_verification(NAMES_PATH)
+    rows = build_rows(schedule, STATUS_PATH, verified)
     write_report(rows, OUTPUT_PATH)
 
-    late = sum(r["status"] == "Late" for r in rows)
-    on_time = sum(r["status"] == "On Time" for r in rows)
-    print(f"L1 Agents: {len(schedule)} | rows: {len(rows)} | late: {late} | on time: {on_time}")
+    late = sum(r["late_flag"] == "Yes" for r in rows)
+    on_time = sum(r["late_flag"] == "No" for r in rows)
+    print(f"L1 Agents: {len(rows)} | late: {late} | on time: {on_time} | "
+          f"blank (not in system / no login): {len(rows) - late - on_time}")
     print(f"Report saved to {OUTPUT_PATH}")
-    for r in rows:
-        if r["note"] not in ("Exact", "Manual override"):
-            print(f"  [{r['note']}] {r['name']} -> {r['sys_name'] or '-'}")
+
+    missing = [r["name"] for r in rows if not r["sys_name"]]
+    if missing:
+        print("Not found in the system (add to the Names Verification file if spelled differently):")
+        for n in missing:
+            print(f"  - {n}")
 
 
 if __name__ == "__main__":
