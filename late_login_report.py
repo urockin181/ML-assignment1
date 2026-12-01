@@ -17,7 +17,8 @@ Output columns:
     Logged In Late? | Late (Minutes)
 
 "Actual Login" cells are highlighted red when the agent logged in after the
-scheduled start time. When the system has no matching agent or no login time,
+scheduled start time. Rows are sorted by Late (Minutes), highest first.
+When the system has no matching agent or no login time,
 those cells are left blank.
 
 Usage:
@@ -280,6 +281,8 @@ def main():
     schedule = read_schedule(SCHEDULE_PATH)
     verified = read_names_verification(NAMES_PATH)
     rows = build_rows(schedule, STATUS_PATH, verified)
+    # Sort by Late (Minutes), highest first; rows with no value go to the bottom
+    rows.sort(key=lambda r: (r["late"] is None, -(r["late"] or 0)))
     write_report(rows, OUTPUT_PATH)
 
     late = sum(r["late_flag"] == "Yes" for r in rows)
