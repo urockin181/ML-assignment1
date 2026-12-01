@@ -25,7 +25,9 @@ When the system has no matching agent or no login time,
 those cells are left blank.
 
 Usage:
-    1. Set SCHEDULE_PATH, STATUS_PATH, NAMES_PATH and OUTPUT_PATH below.
+    1. Put the Agent Status Summary CSV in the DATA_DIR folder (it must be the
+       only .csv file there), and set SCHEDULE_PATH, NAMES_PATH and
+       OUTPUT_PATH below.
     2. Run:  python late_login_report.py
 """
 
@@ -47,9 +49,13 @@ from openpyxl.utils import get_column_letter
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SCHEDULE_PATH = os.path.join(SCRIPT_DIR, "Schedule Dec.xlsx")
-STATUS_PATH = os.path.join(SCRIPT_DIR, "2026-12-01 Agent Status Summary.csv")
 NAMES_PATH = os.path.join(SCRIPT_DIR, "Names-Verification.xlsx")
 OUTPUT_PATH = os.path.join(SCRIPT_DIR, "Late_Login_Report.xlsx")
+
+# Folder holding the Agent Status Summary export. The file name can change from
+# day to day - the script uses whichever .csv file is in this folder (there must
+# be exactly one).
+DATA_DIR = os.path.join(SCRIPT_DIR, "data")
 
 ROLE_FILTER = "L1 Agent"
 
@@ -277,15 +283,34 @@ def write_report(rows, output_path):
     wb.save(output_path)
 
 
+def find_status_csv(folder):
+    """Return the path of the single .csv file in `folder`."""
+    if not os.path.isdir(folder):
+        raise SystemExit(f"Data folder not found: {folder}\n"
+                         "Check DATA_DIR at the top of the script.")
+    csvs = sorted(f for f in os.listdir(folder)
+                  if f.lower().endswith(".csv") and os.path.isfile(os.path.join(folder, f)))
+    if not csvs:
+        raise SystemExit(f"No .csv file found in {folder}\n"
+                         "Put the Agent Status Summary CSV in this folder.")
+    if len(csvs) > 1:
+        raise SystemExit(f"Expected one .csv file in {folder} but found {len(csvs)}:\n  "
+                         + "\n  ".join(csvs)
+                         + "\nLeave only the Agent Status Summary CSV in this folder.")
+    return os.path.join(folder, csvs[0])
+
+
 def main():
-    for path in (SCHEDULE_PATH, STATUS_PATH, NAMES_PATH):
+    for path in (SCHEDULE_PATH, NAMES_PATH):
         if not os.path.isfile(path):
             raise SystemExit(f"File not found: {path}\n"
                              "Check the paths at the top of the script.")
+    status_path = find_status_csv(DATA_DIR)
+    print(f"Agent Status Summary: {status_path}")
 
     schedule = read_schedule(SCHEDULE_PATH)
     verified = read_names_verification(NAMES_PATH)
-    rows = build_rows(schedule, STATUS_PATH, verified)
+    rows = build_rows(schedule, status_path, verified)
     # Sort by Late (Minutes), highest first; rows with no value go to the bottom
     rows.sort(key=lambda r: (r["late"] is None, -(r["late"] or 0)))
     write_report(rows, OUTPUT_PATH)
