@@ -9,9 +9,9 @@
 #  quotes. Keep the  r  in front, so the line looks like
 #      DATA_FOLDER = r"C:\Users\me\Betriebsstatus\data"
 #
-#  DATA_FOLDER must contain exactly one .csv (the QMetrics export, e.g.
-#  "QMetrics-30Nov26.csv" - the report date is read from its name) and
-#  exactly one .xlsx (the SC3-Tickets export).
+#  DATA_FOLDER must contain exactly one .csv (the QMetrics export - the
+#  report date is read from its "Interval Start" column) and
+#  exactly one .xlsx (the "1_100_IM Raw Data Report" ticket export).
 #
 #  OUTPUT_PATH can be a folder (the file name is created automatically,
 #  e.g. "Audi EHD Betriebsstatus 30-11-2026 - Capgemini.pptx") or a full
@@ -30,32 +30,36 @@ OUTPUT_PATH = r""
 Audi EHD - Täglicher Betriebsstatus generator.
 
 Builds the daily status deck from the PowerPoint template, the Genesys
-QMetrics export (CSV) and the SC3 ticket export (XLSX, sheets "Incidents" and
-"Requests").
+QMetrics export (CSV) and the IM Raw Data Report ticket export (XLSX, sheets
+"Incident Records" and "Request Records").
 
     python betriebsstatus_report.py \
-        --data     ./data               # folder: 1 QMetrics .csv + 1 SC3 .xlsx
+        --data     ./data               # folder: 1 QMetrics .csv + 1 IM .xlsx
         --output   ./reports            # folder or full .pptx path
         [--mail 176]                    # asked interactively if omitted
+        [--sc-volumen 507]              # asked interactively if omitted
 
 Folders are taken from the command line, else from the FILE PATHS block at the
 top of this file, else asked for at the prompt. The template is found next to
-this script (--template overrides that). The number of mails is always
-asked for unless --mail is given.
+this script (--template overrides that). Mail and SC Volumen are always asked
+for unless --mail / --sc-volumen are given.
 
 Figures
 -------
 KSL 2 - Tel. Erreichbarkeit  = sum(Handled In SLA) / sum(Answer)    (QMetrics)
 KSL 4 - Tel. Annahmequote    = sum(Answer) / sum(Offer)             (QMetrics)
 Anrufe Brutto                = sum(Answer)                          (QMetrics)
-Anrufe Netto                 = tickets whose Start Time is the report date
+Anrufe Netto                 = tickets with Open Time on the report date,
+                               Open Group in OPEN_GROUPS, Call Code "Phone"
+SelfService                  = tickets with Open Time on the report date,
+                               Open Group in OPEN_GROUPS, Call Code
+                               containing "myServe"
 Mail                         = entered by the user
-SelfService                  = those tickets whose "External" contains "myServe"
-SC Volumen                   = all tickets in the export (no date filter)
-(Ticket figures count both the Incidents and the Requests sheet.)
+SC Volumen                   = entered by the user
+(Ticket figures count both the Incident and the Request sheet.)
 
-The report date comes from the QMetrics file name (e.g. "QMetrics-30Nov26"
--> 30.11.2026); if the name holds no date, the CSV's first "Interval Start".
+The report date comes from the QMetrics "Interval Start" column
+("11/30/26 12:00 AM" -> 30.11.2026); the file name is only a fallback.
 """
 
 import argparse
@@ -90,7 +94,18 @@ BAR_HEADROOM = 1.15   # axis max = largest bar on the slide x this factor
 GAUGE_VALUE_PT = 12   # font size of the % value inside the slide-2 gauges
 DECIMAL_SEP = ","     # German decimal comma; set to "." for 98.50 %
 
-SELF_SERVICE_KEYWORD = "myServe"
+SELF_SERVICE_KEYWORD = "myServe"   # Call Code contains this -> SelfService
+PHONE_CALL_CODE = "Phone"          # Call Code equals this   -> Anrufe Netto
+
+# Open Group values that count. Compared ignoring upper/lower case and extra
+# spaces (the export writes "...EHDD 365565  Parallelbetrieb" with two spaces).
+OPEN_GROUPS = [
+    "EHDD Backoffice Support AUDI Germany",
+    "EHDD Clearing Support AUDI Germany",
+    "EHDD TRAINING Support AUDI Germany",
+    "EHDD 36565 Service Desk AUDI Germany",
+    "Service Desk AUDI Germany EHDD 365565 Parallelbetrieb",
+]
 SELF_SERVICE_CATEGORY = "myServe"
 SC_VOLUME_CATEGORY = "Audi"
 
@@ -129,7 +144,7 @@ def ask_folder(value, prompt):
 
 
 def find_data_files(folder):
-    """Exactly one .csv (QMetrics) and one .xlsx (SC3-Tickets) in the folder.
+    """Exactly one .csv (QMetrics) and one .xlsx (IM Raw Data Report).
     Excel's "~$..." lock files (present while a file is open) are ignored."""
     def pick(ext, what):
         files = sorted(p for p in folder.glob(f"*{ext}")
@@ -142,7 +157,7 @@ def find_data_files(folder):
         names = "\n".join(f"    {p.name}" for p in files)
         sys.exit(f"{len(files)} {ext} files found in {folder}, expected one "
                  f"({what}):\n{names}\nLeave only today's file in the folder.")
-    return pick(".csv", "QMetrics"), pick(".xlsx", "SC3-Tickets")
+    return pick(".csv", "QMetrics"), pick(".xlsx", "IM Raw Data Report")
 
 
 def find_template():
@@ -184,8 +199,8 @@ def ask_int(value, prompt):
 # --------------------------------------------------------------------------- #
 # Data
 # --------------------------------------------------------------------------- #
-def report_date_from(qmetrics_path, qm):
-    """30Nov26 / 30-11-2026 / 30.11.2026 in the file name, else the CSV."""
+def _date_from_name(qmetrics_path):
+    """Fallback only: 30Nov26 / 30-11-2026 / 30.11.2026 in the file name."""
     name = qmetrics_path.stem
     m = re.search(r"(\d{1,2})[\s._-]?([A-Za-zä]{3})[a-z]*[\s._-]?(\d{2,4})", name)
     if m and m.group(2).lower() in MONTHS:
@@ -195,8 +210,32 @@ def report_date_from(qmetrics_path, qm):
     if m:
         d, mon, y = (int(g) for g in m.groups())
         return date(y + 2000 if y < 100 else y, mon, d)
-    first = pd.to_datetime(qm["Interval Start"].dropna().iloc[0], format="mixed")
-    return first.date()
+    return None
+
+
+def report_date_from(qmetrics_path, qm):
+    """The report date is the date in the QMetrics "Interval Start" column.
+
+    Genesys writes it US style, month first: "11/30/26 12:00 AM". If the
+    intervals span several dates, the date with the most intervals wins."""
+    if "Interval Start" in qm.columns:
+        text = qm["Interval Start"].dropna().astype(str).str.strip()
+        starts = pd.to_datetime(text, format="%m/%d/%y %I:%M %p", errors="coerce")
+        if starts.isna().all():                     # other export settings
+            starts = pd.to_datetime(text, format="mixed", errors="coerce")
+        days = starts.dropna().dt.date.value_counts()
+        if not days.empty:
+            if len(days) > 1:
+                listed = ", ".join(f"{d:%d.%m.%Y} ({n})" for d, n in days.items())
+                print(f"  Note: Interval Start holds several dates: {listed}; "
+                      f"using {days.index[0]:%d.%m.%Y}.")
+            return days.index[0]
+    fallback = _date_from_name(qmetrics_path)
+    if fallback is None:
+        sys.exit("Could not read the report date from the QMetrics "
+                 "'Interval Start' column or the file name.")
+    print("  Note: 'Interval Start' not readable; date taken from the file name.")
+    return fallback
 
 
 def pct(numerator, denominator):
@@ -232,33 +271,62 @@ def load_qmetrics(path):
     }
 
 
+def _norm(text):
+    """Lower case, single spaces - for comparing names and column headers."""
+    return re.sub(r"\s+", " ", str(text)).strip().lower()
+
+
+def _column(header, wanted):
+    """Position of the first column whose header starts with `wanted`
+    ("Open Time\n(Timezone based)" -> "open time ..."). Headers repeat in
+    this export (e.g. "CI Type"), so columns are picked by position."""
+    for i, h in enumerate(header):
+        if _norm(h).startswith(wanted):
+            return i
+    return None
+
+
 def load_tickets(path, report_date):
-    sheets = pd.read_excel(path, sheet_name=None)
-    frames = []
-    for name, df in sheets.items():
-        if "Start Time" not in df.columns:
-            print(f"  (sheet '{name}' skipped: no 'Start Time' column)")
+    """Anrufe Netto and SelfService from the IM Raw Data Report.
+
+    Every sheet with "Open Time", "Open Group" and "Call Code" columns is used
+    (Incident Records and Request Records). The header row is searched for,
+    because the incident sheet has a title block above it."""
+    groups = {_norm(g) for g in OPEN_GROUPS}
+    result = {"netto": 0, "selfservice": 0, "per_sheet": {}}
+    used = 0
+    for name, raw in pd.read_excel(path, sheet_name=None, header=None).items():
+        header_row = next(
+            (i for i in range(min(25, len(raw)))
+             if {"open group", "call code"} <= {_norm(v) for v in raw.iloc[i]}),
+            None)
+        if header_row is None:
+            print(f"  (sheet '{name}' skipped: no 'Open Group' / 'Call Code' header)")
             continue
-        df = df.dropna(how="all").copy()
-        df["__sheet"] = name
-        frames.append(df[["Start Time", "External", "__sheet"]])
-    if not frames:
-        sys.exit("No ticket sheet with a 'Start Time' column found.")
-    t = pd.concat(frames, ignore_index=True)
-    # The export holds tickets from many days (open backlog, next day, ...).
-    # Netto and SelfService count only tickets started on the report date;
-    # SC Volumen counts every ticket in the export.
-    start = pd.to_datetime(t["Start Time"], errors="coerce", dayfirst=True)
-    day = t[start.dt.date == report_date]
-    myserve = day["External"].astype(str).str.contains(
-        SELF_SERVICE_KEYWORD, case=False, na=False)
-    return {
-        "rows_in_file": int(len(t)),
-        "per_sheet": t["__sheet"].value_counts().to_dict(),
-        "netto": int(len(day)),
-        "selfservice": int(myserve.sum()),
-        "sc_volume": int(len(t)),
-    }
+        header = list(raw.iloc[header_row])
+        cols = {k: _column(header, k) for k in ("open time", "open group", "call code")}
+        if None in cols.values():
+            print(f"  (sheet '{name}' skipped: missing column(s) "
+                  f"{[k for k, v in cols.items() if v is None]})")
+            continue
+        rows = raw.iloc[header_row + 1:].dropna(how="all")
+        opened = pd.to_datetime(rows.iloc[:, cols["open time"]],
+                                errors="coerce", dayfirst=True)
+        group_ok = rows.iloc[:, cols["open group"]].map(_norm).isin(groups)
+        code = rows.iloc[:, cols["call code"]].fillna("").astype(str).str.strip()
+        selected = (opened.dt.date == report_date) & group_ok
+
+        netto = int((selected & (code.str.lower() == PHONE_CALL_CODE.lower())).sum())
+        selfservice = int((selected & code.str.contains(
+            SELF_SERVICE_KEYWORD, case=False, regex=False)).sum())
+        result["netto"] += netto
+        result["selfservice"] += selfservice
+        result["per_sheet"][name] = (netto, selfservice)
+        used += 1
+    if not used:
+        sys.exit("No sheet with 'Open Time', 'Open Group' and 'Call Code' "
+                 f"columns found in {path.name}.")
+    return result
 
 
 # --------------------------------------------------------------------------- #
@@ -532,15 +600,17 @@ def build_slide3(slide, d, k):
 def main():
     ap = argparse.ArgumentParser(description="Audi EHD daily status deck")
     ap.add_argument("--template", help="template .pptx (default: found next to this script)")
-    ap.add_argument("--data", help="folder with the QMetrics .csv and the SC3-Tickets .xlsx")
+    ap.add_argument("--data", help="folder with the QMetrics .csv and the IM Raw Data Report .xlsx")
     ap.add_argument("--output", help="output folder or .pptx file")
     ap.add_argument("--mail", help="number of mails (asked if omitted)")
+    ap.add_argument("--sc-volumen", dest="sc_volume",
+                    help="SC Volumen (asked if omitted)")
     a = ap.parse_args()
 
     template = (ask_path(a.template, "Path to the PowerPoint template (.pptx): ")
                 if a.template else find_template())
     data_dir = ask_folder(a.data or DATA_FOLDER,
-                          "Data folder (QMetrics .csv + SC3-Tickets .xlsx): ")
+                          "Data folder (QMetrics .csv + IM Raw Data Report .xlsx): ")
     qm_path, tk_path = find_data_files(data_dir)
     out_arg = ask_path(a.output or OUTPUT_PATH,
                        "Output folder (or full .pptx path): ", must_exist=False)
@@ -551,6 +621,7 @@ def main():
 
     k.update(load_tickets(tk_path, d))
     k["mail"] = ask_int(a.mail, f"Number of mails for {d:%d.%m.%Y}: ")
+    k["sc_volume"] = ask_int(a.sc_volume, f"SC Volumen for {d:%d.%m.%Y}: ")
 
     out_name = template.name
     for token in ("TT-MM-JJJJ", "TTMMJJJJ"):
@@ -567,7 +638,7 @@ def main():
     build_slide3(s3, d, k)
 
     src = (f"Quellen: {qm_path.name} (KSL, Anrufe Brutto), {tk_path.name} "
-           f"(Anrufe Netto, SelfService, SC Volumen); Mail manuell eingegeben. "
+           f"(Anrufe Netto, SelfService); Mail und SC Volumen manuell eingegeben. "
            f"Generiert am {datetime.now():%d.%m.%Y %H:%M}.")
     set_notes(s2, src)
     set_notes(s3, src)
@@ -579,8 +650,9 @@ def main():
   Anrufe Brutto / Netto     : {k['answer']} / {k['netto']}
   Mail                      : {k['mail']}
   SelfService (myServe)     : {k['selfservice']}
-  SC Volumen (whole file)   : {k['sc_volume']}  {k['per_sheet']}
-  (Netto / SelfService = tickets started on {d:%d.%m.%Y})
+  SC Volumen                : {k['sc_volume']}
+  Netto / SelfService per sheet (opened {d:%d.%m.%Y}, listed Open Groups):
+""" + "\n".join(f"    {n:<20}: {a} / {b}" for n, (a, b) in k["per_sheet"].items()) + f"""
 
 Saved: {out_path}""")
 
