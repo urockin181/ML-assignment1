@@ -9,8 +9,8 @@
 #  quotes. Keep the  r  in front, so the line looks like
 #      DATA_FOLDER = r"C:\Users\me\Betriebsstatus\data"
 #
-#  DATA_FOLDER must contain exactly one .csv (the QMetrics export, e.g.
-#  "QMetrics-30Nov26.csv" - the report date is read from its name) and
+#  DATA_FOLDER must contain exactly one .csv (the QMetrics export - the
+#  report date is read from its "Interval Start" column) and
 #  exactly one .xlsx (the "1_100_IM Raw Data Report" ticket export).
 #
 #  OUTPUT_PATH can be a folder (the file name is created automatically,
@@ -58,8 +58,8 @@ Mail                         = entered by the user
 SC Volumen                   = entered by the user
 (Ticket figures count both the Incident and the Request sheet.)
 
-The report date comes from the QMetrics file name (e.g. "QMetrics-30Nov26"
--> 30.11.2026); if the name holds no date, the CSV's first "Interval Start".
+The report date comes from the QMetrics "Interval Start" column
+("11/30/26 12:00 AM" -> 30.11.2026); the file name is only a fallback.
 """
 
 import argparse
@@ -199,8 +199,8 @@ def ask_int(value, prompt):
 # --------------------------------------------------------------------------- #
 # Data
 # --------------------------------------------------------------------------- #
-def report_date_from(qmetrics_path, qm):
-    """30Nov26 / 30-11-2026 / 30.11.2026 in the file name, else the CSV."""
+def _date_from_name(qmetrics_path):
+    """Fallback only: 30Nov26 / 30-11-2026 / 30.11.2026 in the file name."""
     name = qmetrics_path.stem
     m = re.search(r"(\d{1,2})[\s._-]?([A-Za-zä]{3})[a-z]*[\s._-]?(\d{2,4})", name)
     if m and m.group(2).lower() in MONTHS:
@@ -210,8 +210,32 @@ def report_date_from(qmetrics_path, qm):
     if m:
         d, mon, y = (int(g) for g in m.groups())
         return date(y + 2000 if y < 100 else y, mon, d)
-    first = pd.to_datetime(qm["Interval Start"].dropna().iloc[0], format="mixed")
-    return first.date()
+    return None
+
+
+def report_date_from(qmetrics_path, qm):
+    """The report date is the date in the QMetrics "Interval Start" column.
+
+    Genesys writes it US style, month first: "11/30/26 12:00 AM". If the
+    intervals span several dates, the date with the most intervals wins."""
+    if "Interval Start" in qm.columns:
+        text = qm["Interval Start"].dropna().astype(str).str.strip()
+        starts = pd.to_datetime(text, format="%m/%d/%y %I:%M %p", errors="coerce")
+        if starts.isna().all():                     # other export settings
+            starts = pd.to_datetime(text, format="mixed", errors="coerce")
+        days = starts.dropna().dt.date.value_counts()
+        if not days.empty:
+            if len(days) > 1:
+                listed = ", ".join(f"{d:%d.%m.%Y} ({n})" for d, n in days.items())
+                print(f"  Note: Interval Start holds several dates: {listed}; "
+                      f"using {days.index[0]:%d.%m.%Y}.")
+            return days.index[0]
+    fallback = _date_from_name(qmetrics_path)
+    if fallback is None:
+        sys.exit("Could not read the report date from the QMetrics "
+                 "'Interval Start' column or the file name.")
+    print("  Note: 'Interval Start' not readable; date taken from the file name.")
+    return fallback
 
 
 def pct(numerator, denominator):
