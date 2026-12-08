@@ -102,17 +102,42 @@ def resolve_names(schedule_names, system_names, verified):
 # --------------------------------------------------------------------------- #
 # Reading inputs
 # --------------------------------------------------------------------------- #
+HEADER_DATE_FORMATS = (
+    "%d %B %Y",     # 07 December 2026 / 8 December 2026
+    "%B %d %Y",     # December 1 2026  (from "Tuesday, December 1, 2026")
+    "%d %b %Y",     # 07 Dec 2026
+    "%b %d %Y",     # Dec 1 2026
+    "%d-%b-%Y",     # 07-Dec-2026
+    "%d-%B-%Y",     # 07-December-2026
+    "%Y-%m-%d",     # 2026-12-07
+    "%d/%m/%Y",     # 07/12/2026
+    "%m/%d/%Y",     # 12/07/2026
+    "%d/%m/%y",
+    "%m/%d/%y",
+)
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+            "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun")
+
+
 def parse_header_date(value):
+    """Read a schedule column header as a date. Accepts real Excel dates and
+    text such as 'Tuesday, December 1, 2026', '07 December 2026', '2026-12-07'."""
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
         return value
-    if isinstance(value, str):
-        for fmt in ("%A, %B %d, %Y", "%B %d, %Y", "%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"):
-            try:
-                return datetime.strptime(value.strip(), fmt).date()
-            except ValueError:
-                pass
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"[,\.]", " ", value).strip()
+    words = text.split()
+    if words and words[0].lower() in WEEKDAYS:      # drop a leading weekday name
+        words = words[1:]
+    text = re.sub(r"(\d+)(st|nd|rd|th)\b", r"\1", " ".join(words), flags=re.I)  # 1st -> 1
+    for fmt in HEADER_DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            pass
     return None
 
 
@@ -208,6 +233,15 @@ def read_status(path):
 # --------------------------------------------------------------------------- #
 def build_rows(schedule, status_path, verified):
     report_date, logins = read_status(status_path)
+    if report_date is None:
+        raise SystemExit(f"Could not read the 'Interval Start' date in {status_path}")
+    schedule_dates = sorted({d for agent in schedule for d in agent["shifts"]})
+    if report_date not in schedule_dates:
+        found = ", ".join(d.strftime("%d %b %Y") for d in schedule_dates) or "none"
+        raise SystemExit(
+            f"The status file is for {report_date:%d %b %Y}, but that date is not in the "
+            f"schedule.\nDates found in the schedule: {found}\n"
+            "Check that SCHEDULE_PATH points to the right week's schedule.")
     matches = resolve_names([a["name"] for a in schedule], list(logins), verified)
 
     rows = []
