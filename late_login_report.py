@@ -29,9 +29,9 @@ When the system has no matching agent or no login time,
 those cells are left blank.
 
 Usage:
-    1. Put the Agent Status Summary CSV in the DATA_DIR folder (it must be the
-       only .csv file there), and set SCHEDULE_PATH, NAMES_PATH and
-       OUTPUT_DIR below.
+    1. Set DATA_DIR below to the folder holding the Agent Status Summary CSV
+       (it must be the only .csv file there), and set SCHEDULE_PATH,
+       NAMES_PATH and OUTPUT_DIR below.
     The report is saved as  LoginStatus-<dd Mon yy>.xlsx  (e.g.
     "LoginStatus-17 Dec 26.xlsx"), using the date from the status file.
     2. Run:  python late_login_report.py
@@ -59,10 +59,11 @@ NAMES_PATH = os.path.join(SCRIPT_DIR, "Names-Verification.xlsx")
 OUTPUT_DIR = SCRIPT_DIR   # folder the report is saved in
 OUTPUT_NAME_FORMAT = "LoginStatus-{date:%d %b %y}.xlsx"   # -> LoginStatus-17 Dec 26.xlsx
 
-# Folder holding the Agent Status Summary export. The file name can change from
-# day to day - the script uses whichever .csv file is in this folder (there must
-# be exactly one).
-DATA_DIR = os.path.join(SCRIPT_DIR, "data")
+# >>> SET THIS: full path of the folder holding the Agent Status Summary export.
+# The CSV's name can change from day to day - the script uses whichever .csv file
+# is in this folder (there must be exactly one). Keep the r before the quotes, e.g.
+#   DATA_DIR = r"C:\Users\me\Reports\data"
+DATA_DIR = r""
 
 ROLE_FILTER = "L1 Agent"
 
@@ -480,6 +481,11 @@ def write_report(rows, output_path):
 
 def find_status_csv(folder):
     """Return the path of the single .csv file in `folder`."""
+    folder = folder.strip().strip('"').strip("'")
+    if not folder:
+        raise SystemExit("DATA_DIR is not set.\n"
+                         "Open the script and set DATA_DIR at the top to the full path of "
+                         "the folder holding the Agent Status Summary CSV.")
     if not os.path.isdir(folder):
         raise SystemExit(f"Data folder not found: {folder}\n"
                          "Check DATA_DIR at the top of the script.")
