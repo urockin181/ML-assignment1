@@ -41,12 +41,12 @@ QMetrics export (CSV) and the IM Raw Data Report ticket export (XLSX, sheets
 Folders are taken from the command line, else from the FILE PATHS block at the
 top of this file, else asked for at the prompt. The template is found next to
 this script (--template overrides that). SC Volumen is always asked for
-unless --sc-volumen is given.
+unless --sc-volumen is given, and KSL 4 unless --ksl4 is given.
 
 Figures
 -------
 KSL 2 - Tel. Erreichbarkeit  = sum(Handled In SLA) / sum(Answer)    (QMetrics)
-KSL 4 - Tel. Annahmequote    = sum(Answer) / sum(Offer)             (QMetrics)
+KSL 4 - Tel. Annahmequote    = entered by the user (e.g. 98,50)
 Anrufe Brutto                = sum(Answer)                          (QMetrics)
 Tickets (IM Raw Data Report, Incident + Request sheet) whose Open Time is on
 the report date, split by Call Code (see CALL_CODE_RULES):
@@ -54,7 +54,7 @@ the report date, split by Call Code (see CALL_CODE_RULES):
   Mail                       = Call Code "E-Mail"
   Chat                       = Call Code "Chat"
   SelfService                = Call Code containing "myServe"
-  (Open Group filter only if FILTER_BY_OPEN_GROUP = True)
+  and whose Open Group is in OPEN_GROUPS (switch: FILTER_BY_OPEN_GROUP)
 SC Volumen                   = entered by the user
 
 The report date comes from the QMetrics "Interval Start" column
@@ -105,10 +105,10 @@ CALL_CODE_RULES = {
 
 # Set to True to also require the ticket's Open Group to be one of
 # OPEN_GROUPS below.
-FILTER_BY_OPEN_GROUP = False
+FILTER_BY_OPEN_GROUP = True
 
-# Open Group values that count (only used when FILTER_BY_OPEN_GROUP = True). Compared ignoring upper/lower case and extra
-# spaces (the export writes "...EHDD 365565  Parallelbetrieb" with two spaces).
+# Open Group values that count (only used when FILTER_BY_OPEN_GROUP = True).
+# Compared ignoring upper/lower case and extra spaces (the export writes "...EHDD 365565  Parallelbetrieb" with two spaces).
 OPEN_GROUPS = [
     "EHDD Backoffice Support AUDI Germany",
     "EHDD Clearing Support AUDI Germany",
@@ -191,6 +191,22 @@ def find_template():
             print(f"    {p.name}")
     print(f"Template: {found[0].name}")
     return found[0]
+
+
+def ask_percent(value, prompt):
+    """A percentage typed as 98,50 / 98.5 / 98,5 % (0 to 100)."""
+    while True:
+        if value is None or str(value).strip() == "":
+            value = input(prompt).strip()
+        text = str(value).replace("%", "").replace(",", ".").strip()
+        try:
+            n = float(text)
+            if 0 <= n <= 100:
+                return n
+        except ValueError:
+            pass
+        print("  Please enter a percentage between 0 and 100, e.g. 98,50")
+        value = None
 
 
 def ask_int(value, prompt):
@@ -278,7 +294,6 @@ def load_qmetrics(path):
         "answer": int(answer),
         "handled_in_sla": int(in_sla),
         "ksl2": pct(in_sla, answer),
-        "ksl4": pct(answer, offer),
     }
 
 
@@ -664,6 +679,7 @@ def main():
     ap.add_argument("--template", help="template .pptx (default: found next to this script)")
     ap.add_argument("--data", help="folder with the QMetrics .csv and the IM Raw Data Report .xlsx")
     ap.add_argument("--output", help="output folder or .pptx file")
+    ap.add_argument("--ksl4", help="KSL 4 Tel. Annahmequote in %% (asked if omitted)")
     ap.add_argument("--sc-volumen", dest="sc_volume",
                     help="SC Volumen (asked if omitted)")
     a = ap.parse_args()
@@ -681,6 +697,7 @@ def main():
     print(f"Report date: {WEEKDAYS_DE[d.weekday()]}, {d:%d.%m.%Y}")
 
     k.update(load_tickets(tk_path, d))
+    k["ksl4"] = ask_percent(a.ksl4, f"KSL 4 Tel. Annahmequote for {d:%d.%m.%Y} (%): ")
     k["sc_volume"] = ask_int(a.sc_volume, f"SC Volumen for {d:%d.%m.%Y}: ")
 
     out_name = template.name
@@ -698,7 +715,7 @@ def main():
     build_slide3(s3, d, k)
 
     src = (f"Quellen: {qm_path.name} (KSL, Anrufe Brutto), {tk_path.name} "
-           f"(Anrufe Netto, Mail, Chat, SelfService); SC Volumen manuell eingegeben. "
+           f"(Anrufe Netto, Mail, Chat, SelfService); KSL 4 und SC Volumen manuell eingegeben. "
            f"Generiert am {datetime.now():%d.%m.%Y %H:%M}.")
     set_notes(s2, src)
     set_notes(s3, src)
@@ -706,7 +723,7 @@ def main():
 
     print(f"""
   KSL 2 Tel. Erreichbarkeit : {k['handled_in_sla']}/{k['answer']} = {k['ksl2']:.2f} %  (Ziel {KSL2_TARGET:.0f} %)
-  KSL 4 Tel. Annahmequote   : {k['answer']}/{k['offer']} = {k['ksl4']:.2f} %  (Ziel {KSL4_TARGET:.0f} %)
+  KSL 4 Tel. Annahmequote   : {k['ksl4']:.2f} % (entered)  (Ziel {KSL4_TARGET:.0f} %)
   Anrufe Brutto / Netto     : {k['answer']} / {k['netto']}
   Mail                      : {k['mail']}
   Chat                      : {k['chat']}
