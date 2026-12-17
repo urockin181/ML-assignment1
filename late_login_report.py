@@ -31,9 +31,9 @@ those cells are left blank.
 Usage:
     1. Set DATA_DIR below to the folder holding the Agent Status Summary CSV
        (it must be the only .csv file there), and set SCHEDULE_PATH,
-       NAMES_PATH and OUTPUT_DIR below.
-    The report is saved as  LoginStatus-<dd Mon yy>.xlsx  (e.g.
-    "LoginStatus-17 Dec 26.xlsx"), using the date from the status file.
+       NAMES_PATH and OUTPUT_PATH below.
+    The date from the status file is added to the OUTPUT_PATH file name, e.g.
+    LoginStatus.xlsx -> "LoginStatus-17 Dec 26.xlsx".
     2. Run:  python late_login_report.py
 """
 
@@ -56,8 +56,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SCHEDULE_PATH = os.path.join(SCRIPT_DIR, "Schedule Dec.xlsx")
 NAMES_PATH = os.path.join(SCRIPT_DIR, "Names-Verification.xlsx")
-OUTPUT_DIR = SCRIPT_DIR   # folder the report is saved in
-OUTPUT_NAME_FORMAT = "LoginStatus-{date:%d %b %y}.xlsx"   # -> LoginStatus-17 Dec 26.xlsx
+# The report date is added to this name: LoginStatus.xlsx -> LoginStatus-17 Dec 26.xlsx
+OUTPUT_PATH = os.path.join(SCRIPT_DIR, "LoginStatus.xlsx")
 
 # >>> SET THIS: full path of the folder holding the Agent Status Summary export.
 # The CSV's name can change from day to day - the script uses whichever .csv file
@@ -501,6 +501,16 @@ def find_status_csv(folder):
     return os.path.join(folder, csvs[0])
 
 
+def dated_output_path(path, report_date):
+    """'...\\LoginStatus.xlsx' -> '...\\LoginStatus-17 Dec 26.xlsx'."""
+    folder, filename = os.path.split(path)
+    stem, ext = os.path.splitext(filename)
+    if folder and not os.path.isdir(folder):
+        raise SystemExit(f"Output folder not found: {folder}\n"
+                         "Check OUTPUT_PATH at the top of the script.")
+    return os.path.join(folder, f"{stem}-{report_date:%d %b %y}{ext or '.xlsx'}")
+
+
 def main():
     for path in (SCHEDULE_PATH, NAMES_PATH):
         if not os.path.isfile(path):
@@ -514,8 +524,12 @@ def main():
     rows = build_rows(schedule, status_path, verified)
     # Sort by Late (Minutes), highest first; rows with no value go to the bottom
     rows.sort(key=lambda r: (r["late"] is None, -(r["late"] or 0)))
-    output_path = os.path.join(OUTPUT_DIR, OUTPUT_NAME_FORMAT.format(date=rows[0]["date"]))
-    write_report(rows, output_path)
+    output_path = dated_output_path(OUTPUT_PATH, rows[0]["date"])
+    try:
+        write_report(rows, output_path)
+    except PermissionError:
+        raise SystemExit(f"Could not save {output_path}\n"
+                         "The file is probably open in Excel - close it and run again.")
 
     late = sum(r["late_flag"] == "Yes" for r in rows)
     on_time = sum(r["late_flag"] == "No" for r in rows)
