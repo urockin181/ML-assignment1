@@ -101,6 +101,12 @@ AGENT_PERFORMANCE_FOLDER = r"C:\CallCenter\input\agent_performance"     # e.g. A
 
 OUTPUT_FOLDER = r"C:\CallCenter\output"   # callcenter_powerbi_clean.xlsx is written here
 
+# Time zones: the call-detail export is in Berlin time; Egypt-time columns are added
+# for the dashboard (call_datetime_egypt, call_hour_egypt, half_hour_slot_egypt).
+# Daylight saving is handled for both zones.
+SOURCE_TIMEZONE = "Europe/Berlin"
+REPORT_TIMEZONE = "Africa/Cairo"
+
 
 # =============================================================================
 # Configuration
@@ -958,12 +964,56 @@ def process_abandoned(path: Path, cfg: Config, dq: QualityReport, load_ts) -> pd
     n_ab = int(is_ab.sum())
     dq.set_summary(ds, output_rows=len(df), abandoned_calls=n_ab,
                    date_from=df["report_date"].min(), date_to=df["report_date"].max())
-    return order_columns(df, [
+    return finalize_abandoned(order_columns(df, [
         "conversation_id", "call_datetime", "report_date", "report_month", "weekday",
         "call_hour", "half_hour_slot", "is_abandoned", "abandoned_flag", "abandoned_raw",
         "call_status", "time_to_abandon_seconds", "time_to_abandon_raw", "duration_seconds",
         "queue", "direction", "media_type", "users", "user_count", "first_user", "remote",
-        "wrap_up", "full_export_completed", "partial_result_timestamp", "filters"])
+        "wrap_up", "full_export_completed", "partial_result_timestamp", "filters"]))
+
+
+def _last_weekday(year: int, month: int, weekday: int) -> pd.Timestamp:
+    """Last given weekday (Mon=0 .. Sun=6) of a month."""
+    d = pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
+    return d - pd.Timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _berlin_to_cairo_fallback(t: pd.Timestamp) -> pd.Timestamp:
+    """Used only if the time-zone database is missing: EU and Egypt (2023+) DST rules."""
+    y = t.year
+    berlin_dst = (_last_weekday(y, 3, 6) + pd.Timedelta(hours=2) <= t < _last_weekday(y, 10, 6) + pd.Timedelta(hours=2))
+    utc = t - pd.Timedelta(hours=2 if berlin_dst else 1)
+    # Egypt summer time (UTC+3): last Friday of April 00:00 to last Thursday of October 24:00 local
+    start = _last_weekday(y, 4, 4) - pd.Timedelta(hours=2)
+    end = _last_weekday(y, 10, 3) + pd.Timedelta(hours=21)
+    cairo_dst = y >= 2023 and start <= utc < end
+    return utc + pd.Timedelta(hours=3 if cairo_dst else 2)
+
+
+def to_report_timezone(s: pd.Series) -> pd.Series:
+    """Convert naive SOURCE_TIMEZONE timestamps to naive REPORT_TIMEZONE timestamps."""
+    s = pd.to_datetime(s, errors="coerce")
+    try:
+        loc = s.dt.tz_localize(SOURCE_TIMEZONE, ambiguous=False, nonexistent="shift_forward")
+        return loc.dt.tz_convert(REPORT_TIMEZONE).dt.tz_localize(None)
+    except Exception as exc:  # noqa: BLE001 - e.g. no time-zone database installed
+        if (SOURCE_TIMEZONE, REPORT_TIMEZONE) != ("Europe/Berlin", "Africa/Cairo"):
+            raise
+        log.warning("Time-zone database not available (%s); using built-in Berlin/Egypt rules", exc)
+        return s.map(lambda t: _berlin_to_cairo_fallback(t) if pd.notna(t) else pd.NaT)
+
+
+def finalize_abandoned(df: pd.DataFrame) -> pd.DataFrame:
+    """(Re)build the Egypt-time columns from call_datetime, for new and historical rows."""
+    eg = to_report_timezone(df["call_datetime"])
+    df["call_datetime_egypt"] = eg
+    df["call_hour_egypt"] = eg.dt.hour.astype("Int64")
+    df["half_hour_slot_egypt"] = eg.dt.floor("30min").dt.strftime("%H:%M")
+    cols = list(df.columns)
+    for c in ("half_hour_slot_egypt", "call_hour_egypt", "call_datetime_egypt"):
+        cols.remove(c)
+        cols.insert(cols.index("half_hour_slot") + 1, c)
+    return df[cols]
 
 
 # =============================================================================
@@ -1607,7 +1657,9 @@ def run(cfg: Config) -> int:
                 drop = [c for c in cfg.drop_columns.get(name, []) if c in new.columns]
                 new = new.drop(columns=drop)
                 merged = merge_with_history(name, new, current, dq)
-                if name == "agent_status":
+                if name == "abandoned":
+                    merged = finalize_abandoned(merged)
+                elif name == "agent_status":
                     merged = finalize_agent_status(merged)
                 elif name == "agent_performance":
                     merged = finalize_agent_performance(merged)
@@ -1621,6 +1673,8 @@ def run(cfg: Config) -> int:
                 entry.update(status="failed", message=str(exc)[:1000])
             runlog.append(entry)
         if current is not None:
+            if name == "abandoned" and "call_datetime" in current.columns:
+                current = finalize_abandoned(current)   # also fills Egypt-time columns in older workbooks
             final[name] = current
 
     cross_checks({k: v for k, v in final.items()}, dq)
