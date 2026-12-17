@@ -12,6 +12,8 @@
 #  DATA_FOLDER must contain exactly one .csv (the QMetrics export - the
 #  report date is read from its "Interval Start" column) and
 #  exactly one .xlsx (the "1_100_IM Raw Data Report" ticket export).
+#  Complaints: a subfolder "Beschwerde" inside DATA_FOLDER with one .xlsx
+#  (the Beschwerde Management file) fills the Beschwerden table on slide 3.
 #
 #  OUTPUT_PATH can be a folder (the file name is created automatically,
 #  e.g. "Audi EHD Betriebsstatus 30-11-2026 - Capgemini.pptx") or a full
@@ -56,6 +58,12 @@ the report date, split by Call Code (see CALL_CODE_RULES):
   SelfService                = Call Code containing "myServe"
   and whose Open Group is in OPEN_GROUPS (switch: FILTER_BY_OPEN_GROUP)
 SC Volumen                   = entered by the user
+Beschwerden (slide 3 table)  = DATA_FOLDER/Beschwerde/*.xlsx, rows whose
+                               "Opened At" is on the report date:
+                               Ticketnummer = Complaint Ticket,
+                               Open time = Opened At,
+                               Verursacher = Responsible Group,
+                               Status = Complaint Status
 
 The report date comes from the QMetrics "Interval Start" column
 ("11/30/26 12:00 AM" -> 30.11.2026); the file name is only a fallback.
@@ -116,6 +124,9 @@ OPEN_GROUPS = [
     "EHDD 36565 Service Desk AUDI Germany",
     "Service Desk AUDI Germany EHDD 365565 Parallelbetrieb",
 ]
+COMPLAINT_FOLDER = "Beschwerde"          # subfolder of DATA_FOLDER
+COMPLAINT_TIME_FORMAT = "%Y-%m-%d %H:%M"  # how "Open time" is written
+
 SELF_SERVICE_CATEGORY = "myServe"
 CHAT_CATEGORY = "HCL Chats"
 SC_VOLUME_CATEGORY = "Audi"
@@ -310,6 +321,50 @@ def _column(header, wanted):
         if _norm(h).startswith(wanted):
             return i
     return None
+
+
+def load_complaints(data_dir, report_date):
+    """Complaints opened on the report date from the Beschwerde workbook.
+
+    Returns a list of (Ticketnummer, Open time, Verursacher, Status). A missing
+    folder or file only gives a note; the Beschwerden table then stays empty."""
+    folder = next((p for p in data_dir.iterdir()
+                   if p.is_dir() and p.name.lower() == COMPLAINT_FOLDER.lower()),
+                  None)
+    if folder is None:
+        print(f"  Note: no '{COMPLAINT_FOLDER}' folder in {data_dir}; "
+              "Beschwerden table left empty.")
+        return []
+    files = sorted(p for p in folder.glob("*.xlsx")
+                   if p.is_file() and not p.name.startswith("~$"))
+    if len(files) != 1:
+        names = ", ".join(p.name for p in files) or "none"
+        sys.exit(f"Expected one .xlsx in {folder}, found: {names}")
+    print(f"Beschwerde: {files[0].name}")
+
+    wanted = {"complaint ticket": "ticket", "opened at": "opened",
+              "responsible group": "group", "complaint status": "status"}
+    for name, raw in pd.read_excel(files[0], sheet_name=None, header=None).items():
+        for i in range(min(25, len(raw))):
+            header = [_norm(v) for v in raw.iloc[i]]
+            if not all(k in header for k in wanted):
+                continue
+            cols = {v: header.index(k) for k, v in wanted.items()}
+            rows = raw.iloc[i + 1:]
+            opened = pd.to_datetime(rows.iloc[:, cols["opened"]], errors="coerce")
+            today = rows[opened.dt.date == report_date].copy()
+            today["__opened"] = opened[today.index]
+            today = today.sort_values("__opened")
+
+            def text(row, key):
+                v = row.iloc[cols[key]]
+                return "" if pd.isna(v) else str(v).strip()
+
+            return [(text(r, "ticket"), r["__opened"].strftime(COMPLAINT_TIME_FORMAT),
+                     text(r, "group"), text(r, "status"))
+                    for _, r in today.iterrows()]
+    sys.exit(f"No sheet in {files[0].name} has the columns Complaint Ticket, "
+             "Opened At, Responsible Group and Complaint Status.")
 
 
 def _code_matches(code, rule):
@@ -625,6 +680,40 @@ def build_slide2(slide, d, k):
     place(shape(slide, "TextBox 50"), x=MARGIN_IN, w=content_w)
 
 
+def fill_complaints(tbl_shape, complaints):
+    """Write the complaints into the Beschwerden table (header + rows).
+    The template has one empty row; more rows are copies of it. Rows get
+    lower when there are several, so the table stays above the footer."""
+    a_tbl = tbl_shape.table._tbl
+    rows = a_tbl.findall(qn("a:tr"))
+    header_tr, body_tr = rows[0], rows[1]
+    run_style = header_tr.find(".//" + qn("a:rPr"))    # 9 pt, same colour/font
+    for _ in range(len(complaints) - 1):
+        a_tbl.append(copy.deepcopy(body_tr))
+    body = a_tbl.findall(qn("a:tr"))[1:]
+
+    free_in = 7.20 - tbl_shape.top / 914400 - int(header_tr.get("h")) / 914400
+    row_in = min(0.42, max(0.22, free_in / max(1, len(body))))
+    for tr, values in zip(body, complaints):
+        tr.set("h", str(int(Inches(row_in))))
+        for tc, value in zip(tr.findall(qn("a:tc")), values):
+            para = tc.find(".//" + qn("a:p"))
+            for r in para.findall(qn("a:r")):
+                para.remove(r)
+            run = etree.SubElement(para, qn("a:r"))
+            run.append(copy.deepcopy(run_style))
+            etree.SubElement(run, qn("a:t")).text = value
+            end = para.find(qn("a:endParaRPr"))
+            if end is not None:                        # must stay last
+                para.remove(end)
+                para.append(end)
+    total = int(header_tr.get("h")) + sum(int(tr.get("h")) for tr in body)
+    tbl_shape.height = Emu(total)
+    if tbl_shape.top / 914400 + total / 914400 > 7.25:
+        print(f"  Note: {len(complaints)} complaints - the Beschwerden table "
+              "reaches the footer; check slide 3.")
+
+
 def build_slide3(slide, d, k):
     header_common(slide, d)
     left_w, right_w, gap = 9.1, 3.4, 0.3
@@ -697,6 +786,7 @@ def main():
     print(f"Report date: {WEEKDAYS_DE[d.weekday()]}, {d:%d.%m.%Y}")
 
     k.update(load_tickets(tk_path, d))
+    k["complaints"] = load_complaints(data_dir, d)
     k["ksl4"] = ask_percent(a.ksl4, f"KSL 4 Tel. Annahmequote for {d:%d.%m.%Y} (%): ")
     k["sc_volume"] = ask_int(a.sc_volume, f"SC Volumen for {d:%d.%m.%Y}: ")
 
@@ -713,6 +803,8 @@ def main():
     build_slide1(s1, d)
     build_slide2(s2, d, k)
     build_slide3(s3, d, k)
+    if k["complaints"]:
+        fill_complaints(shape(s3, "Table 40"), k["complaints"])
 
     src = (f"Quellen: {qm_path.name} (KSL, Anrufe Brutto), {tk_path.name} "
            f"(Anrufe Netto, Mail, Chat, SelfService); KSL 4 und SC Volumen manuell eingegeben. "
@@ -729,6 +821,8 @@ def main():
   Chat                      : {k['chat']}
   SelfService (myServe)     : {k['selfservice']}
   SC Volumen                : {k['sc_volume']}
+  Beschwerden               : {len(k['complaints'])}""" + "".join(
+    f"\n    {t}  {o}  {g}  {st}" for t, o, g, st in k["complaints"]) + f"""
   Tickets opened {d:%d.%m.%Y}{' (listed Open Groups only)' if FILTER_BY_OPEN_GROUP else ''}, per sheet  Netto / Mail / Chat / SelfService:
 """ + "\n".join(f"    {n:<20}: {c['netto']} / {c['mail']} / {c['chat']} / {c['selfservice']}"
                 for n, c in k["per_sheet"].items()) + f"""
