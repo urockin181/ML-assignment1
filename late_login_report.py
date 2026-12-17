@@ -13,14 +13,16 @@ Input files:
       names to the name used in the system when the two are spelled differently.
 
 Output columns:
-    Date | Agent Name | Scheduled Start | Actual Login | Logged In Late? |
+    Date | Agent Name | TL | Scheduled Start | Actual Login | Logged In Late? |
     Late (Minutes)
 
 The Agent Name is the schedule name; it is matched to the system name in the
 background using the Names Verification file.
 
 "Actual Login" cells are highlighted red when the agent logged in after the
-scheduled start time. Rows are sorted by Late (Minutes), highest first.
+scheduled start time. Rows whose Scheduled Start is a leave / absence code
+(Sick, Paternity, Maternity, SH, Annual) are highlighted in full, one colour per
+code (see LEAVE_COLOURS). Rows are sorted by Late (Minutes), highest first.
 A "Summary" sheet holds pivot-style tables (overview, by scheduled start,
 by minutes late) built with Excel formulas.
 When the system has no matching agent or no login time,
@@ -29,7 +31,9 @@ those cells are left blank.
 Usage:
     1. Put the Agent Status Summary CSV in the DATA_DIR folder (it must be the
        only .csv file there), and set SCHEDULE_PATH, NAMES_PATH and
-       OUTPUT_PATH below.
+       OUTPUT_DIR below.
+    The report is saved as  LoginStatus-<dd Mon yy>.xlsx  (e.g.
+    "LoginStatus-17 Dec 26.xlsx"), using the date from the status file.
     2. Run:  python late_login_report.py
 """
 
@@ -52,7 +56,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SCHEDULE_PATH = os.path.join(SCRIPT_DIR, "Schedule Dec.xlsx")
 NAMES_PATH = os.path.join(SCRIPT_DIR, "Names-Verification.xlsx")
-OUTPUT_PATH = os.path.join(SCRIPT_DIR, "Late_Login_Report.xlsx")
+OUTPUT_DIR = SCRIPT_DIR   # folder the report is saved in
+OUTPUT_NAME_FORMAT = "LoginStatus-{date:%d %b %y}.xlsx"   # -> LoginStatus-17 Dec 26.xlsx
 
 # Folder holding the Agent Status Summary export. The file name can change from
 # day to day - the script uses whichever .csv file is in this folder (there must
@@ -60,6 +65,16 @@ OUTPUT_PATH = os.path.join(SCRIPT_DIR, "Late_Login_Report.xlsx")
 DATA_DIR = os.path.join(SCRIPT_DIR, "data")
 
 ROLE_FILTER = "L1 Agent"
+
+# Whole-row highlight colours for leave / absence codes in Scheduled Start
+# (matched ignoring capitals and spaces). Add more codes here if needed.
+LEAVE_COLOURS = {
+    "Sick":      "F8CBAD",   # orange
+    "Paternity": "FFE699",   # yellow
+    "Maternity": "E2C6F2",   # purple
+    "SH":        "BDD7EE",   # blue
+    "Annual":    "C6EFCE",   # green
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -142,11 +157,11 @@ def parse_header_date(value):
 
 
 def read_schedule(path):
-    """Returns list of dicts: {name, role, shifts: {date: '07:00-16:00'}} for L1 Agents."""
+    """Returns list of dicts {name, tl, shifts: {date: '07:00-16:00'}} for L1 Agents."""
     wb = load_workbook(path, data_only=True)
     agents = []
     for ws in wb.worksheets:
-        header_row, date_cols = None, {}
+        header_row, date_cols, tl_col = None, {}, None
         for row in ws.iter_rows():
             if str(row[0].value or "").strip().lower() == "name":
                 header_row = row[0].row
@@ -154,6 +169,8 @@ def read_schedule(path):
                     d = parse_header_date(cell.value)
                     if d:
                         date_cols[cell.column] = d
+                    elif str(cell.value or "").strip().lower() in ("tl", "team leader"):
+                        tl_col = cell.column
                 break
         if header_row is None:
             continue
@@ -164,7 +181,9 @@ def read_schedule(path):
             if not name or role.lower() != ROLE_FILTER.lower():
                 continue
             shifts = {d: row[col - 1].value for col, d in date_cols.items()}
-            agents.append({"name": str(name).strip(), "shifts": shifts})
+            tl = row[tl_col - 1].value if tl_col else None
+            agents.append({"name": str(name).strip(), "shifts": shifts,
+                           "tl": str(tl).strip() if tl else None})
     return agents
 
 
@@ -262,6 +281,7 @@ def build_rows(schedule, status_path, verified):
         rows.append({
             "date": report_date,
             "name": agent["name"],
+            "tl": agent["tl"],
             "sys_name": sys_name,
             # show 'Annual', 'Sick', etc. as-is when there is no shift time
             "start": start if start is not None else (shift_value or None),
@@ -282,7 +302,7 @@ def write_summary(wb, data_ws, rows):
     last = len(rows) + 1
     sheet = f"'{data_ws.title}'"
     rng = lambda col: f"{sheet}!${col}$2:${col}${last}"
-    DATE, NAME, START, LOGIN, FLAG, MINS = (rng(c) for c in "ABCDEF")
+    DATE, NAME, TL, START, LOGIN, FLAG, MINS = (rng(c) for c in "ABCDEFG")
 
     title_font = Font(bold=True, size=14, color="1F4E78")
     section_font = Font(bold=True, size=12, color="1F4E78")
@@ -394,7 +414,7 @@ def write_report(rows, output_path):
     ws = wb.active
     ws.title = "Login vs Schedule"
 
-    headers = ["Date", "Agent Name", "Scheduled Start",
+    headers = ["Date", "Agent Name", "TL", "Scheduled Start",
                "Actual Login", "Logged In Late?", "Late (Minutes)"]
     ws.append(headers)
 
@@ -410,28 +430,49 @@ def write_report(rows, output_path):
         c.alignment = Alignment(horizontal="center", vertical="center")
         c.border = border
 
+    leave_fills = {code.replace(" ", "").lower(): PatternFill("solid", fgColor=colour)
+                   for code, colour in LEAVE_COLOURS.items()}
+
     for r in rows:
         # Matching to the system name happens in the background (see
         # resolve_names); only the schedule name is shown in the report.
-        ws.append([r["date"], r["name"], r["start"],
+        ws.append([r["date"], r["name"], r["tl"], r["start"],
                    r["login"], r["late_flag"], r["late"]])
         i = ws.max_row
         ws.cell(i, 1).number_format = "dd-mmm-yyyy"
-        ws.cell(i, 3).number_format = "hh:mm"
         ws.cell(i, 4).number_format = "hh:mm"
+        ws.cell(i, 5).number_format = "hh:mm"
         for col in range(1, len(headers) + 1):
             ws.cell(i, col).border = border
             if col != 2:
                 ws.cell(i, col).alignment = Alignment(horizontal="center")
-        if r["late_flag"] == "Yes":
-            ws.cell(i, 4).fill = red_fill
-            ws.cell(i, 4).font = red_font
 
-    widths = [14, 28, 16, 14, 16, 15]
+        # Leave / absence code -> colour the whole row
+        if isinstance(r["start"], str):
+            fill = leave_fills.get(r["start"].replace(" ", "").lower())
+            if fill:
+                for col in range(1, len(headers) + 1):
+                    ws.cell(i, col).fill = fill
+
+        if r["late_flag"] == "Yes":
+            ws.cell(i, 5).fill = red_fill
+            ws.cell(i, 5).font = red_font
+
+    widths = [14, 28, 12, 16, 14, 16, 15]
     for idx, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(idx)].width = w
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
+
+    # Colour legend to the right of the table
+    lc = len(headers) + 2
+    ws.cell(1, lc, "Legend").font = Font(bold=True)
+    ws.column_dimensions[get_column_letter(lc)].width = 16
+    legend = [("Late login", red_fill)] + \
+        [(code, PatternFill("solid", fgColor=colour)) for code, colour in LEAVE_COLOURS.items()]
+    for n, (label, fill) in enumerate(legend, start=2):
+        c = ws.cell(n, lc, label)
+        c.fill, c.border = fill, border
 
     write_summary(wb, ws, rows)
     wb.save(output_path)
@@ -467,13 +508,14 @@ def main():
     rows = build_rows(schedule, status_path, verified)
     # Sort by Late (Minutes), highest first; rows with no value go to the bottom
     rows.sort(key=lambda r: (r["late"] is None, -(r["late"] or 0)))
-    write_report(rows, OUTPUT_PATH)
+    output_path = os.path.join(OUTPUT_DIR, OUTPUT_NAME_FORMAT.format(date=rows[0]["date"]))
+    write_report(rows, output_path)
 
     late = sum(r["late_flag"] == "Yes" for r in rows)
     on_time = sum(r["late_flag"] == "No" for r in rows)
     print(f"L1 Agents: {len(rows)} | late: {late} | on time: {on_time} | "
           f"blank (not in system / no login): {len(rows) - late - on_time}")
-    print(f"Report saved to {OUTPUT_PATH}")
+    print(f"Report saved to {output_path}")
 
     missing = [r["name"] for r in rows if not r["sys_name"]]
     if missing:
