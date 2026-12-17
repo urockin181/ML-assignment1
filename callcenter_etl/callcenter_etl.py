@@ -107,6 +107,10 @@ OUTPUT_FOLDER = r"C:\CallCenter\output"   # callcenter_powerbi_clean.xlsx is wri
 SOURCE_TIMEZONE = "Europe/Berlin"
 REPORT_TIMEZONE = "Africa/Cairo"
 
+# Short abandons: an abandoned call whose Time to Abandon (AudiAban file) is below this
+# many seconds is not counted as abandoned and is left out of the abandon rate.
+SHORT_ABANDON_SECONDS = 60
+
 
 # =============================================================================
 # Configuration
@@ -1004,7 +1008,18 @@ def to_report_timezone(s: pd.Series) -> pd.Series:
 
 
 def finalize_abandoned(df: pd.DataFrame) -> pd.DataFrame:
-    """(Re)build the Egypt-time columns from call_datetime, for new and historical rows."""
+    """
+    (Re)build derived columns for new and historical rows:
+    - Egypt-time columns from call_datetime
+    - short_abandon_flag: abandoned with Time to Abandon < SHORT_ABANDON_SECONDS (not counted)
+    - abandoned_counted_flag: abandoned with Time to Abandon >= SHORT_ABANDON_SECONDS, or with no
+      Time to Abandon recorded (cannot be shown to be short, so it is counted)
+    """
+    ab = pd.to_numeric(df["abandoned_flag"], errors="coerce").fillna(0) == 1
+    tta = pd.to_numeric(df["time_to_abandon_seconds"], errors="coerce")
+    short = ab & (tta < SHORT_ABANDON_SECONDS)
+    df["short_abandon_flag"] = short.astype("Int64")
+    df["abandoned_counted_flag"] = (ab & ~short).astype("Int64")
     eg = to_report_timezone(df["call_datetime"])
     df["call_datetime_egypt"] = eg
     df["call_hour_egypt"] = eg.dt.hour.astype("Int64")
@@ -1013,6 +1028,9 @@ def finalize_abandoned(df: pd.DataFrame) -> pd.DataFrame:
     for c in ("half_hour_slot_egypt", "call_hour_egypt", "call_datetime_egypt"):
         cols.remove(c)
         cols.insert(cols.index("half_hour_slot") + 1, c)
+    for c in ("abandoned_counted_flag", "short_abandon_flag"):
+        cols.remove(c)
+        cols.insert(cols.index("abandoned_flag") + 1, c)
     return df[cols]
 
 
