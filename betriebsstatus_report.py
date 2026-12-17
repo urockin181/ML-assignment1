@@ -36,27 +36,26 @@ QMetrics export (CSV) and the IM Raw Data Report ticket export (XLSX, sheets
     python betriebsstatus_report.py \
         --data     ./data               # folder: 1 QMetrics .csv + 1 IM .xlsx
         --output   ./reports            # folder or full .pptx path
-        [--mail 176]                    # asked interactively if omitted
         [--sc-volumen 507]              # asked interactively if omitted
 
 Folders are taken from the command line, else from the FILE PATHS block at the
 top of this file, else asked for at the prompt. The template is found next to
-this script (--template overrides that). Mail and SC Volumen are always asked
-for unless --mail / --sc-volumen are given.
+this script (--template overrides that). SC Volumen is always asked for
+unless --sc-volumen is given.
 
 Figures
 -------
 KSL 2 - Tel. Erreichbarkeit  = sum(Handled In SLA) / sum(Answer)    (QMetrics)
 KSL 4 - Tel. Annahmequote    = sum(Answer) / sum(Offer)             (QMetrics)
 Anrufe Brutto                = sum(Answer)                          (QMetrics)
-Anrufe Netto                 = tickets with Open Time on the report date,
-                               Open Group in OPEN_GROUPS, Call Code "Phone"
-SelfService                  = tickets with Open Time on the report date,
-                               Open Group in OPEN_GROUPS, Call Code
-                               containing "myServe"
-Mail                         = entered by the user
+Tickets (IM Raw Data Report, Incident + Request sheet) whose Open Time is on
+the report date, split by Call Code (see CALL_CODE_RULES):
+  Anrufe Netto               = Call Code "Phone"
+  Mail                       = Call Code "E-Mail"
+  Chat                       = Call Code "Chat"
+  SelfService                = Call Code containing "myServe"
+  (Open Group filter only if FILTER_BY_OPEN_GROUP = True)
 SC Volumen                   = entered by the user
-(Ticket figures count both the Incident and the Request sheet.)
 
 The report date comes from the QMetrics "Interval Start" column
 ("11/30/26 12:00 AM" -> 30.11.2026); the file name is only a fallback.
@@ -74,6 +73,7 @@ import pandas as pd
 from lxml import etree
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.text import PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Inches, Pt
@@ -94,10 +94,20 @@ BAR_HEADROOM = 1.15   # axis max = largest bar on the slide x this factor
 GAUGE_VALUE_PT = 12   # font size of the % value inside the slide-2 gauges
 DECIMAL_SEP = ","     # German decimal comma; set to "." for 98.50 %
 
-SELF_SERVICE_KEYWORD = "myServe"   # Call Code contains this -> SelfService
-PHONE_CALL_CODE = "Phone"          # Call Code equals this   -> Anrufe Netto
+# Ticket figures: tickets opened on the report date, counted by Call Code.
+#   figure        : (how the Call Code is compared, text)
+CALL_CODE_RULES = {
+    "netto":       ("equals",   "Phone"),     # Anrufe Netto
+    "mail":        ("equals",   "E-Mail"),    # Mail
+    "chat":        ("equals",   "Chat"),      # Chat
+    "selfservice": ("contains", "myServe"),   # SelfService (myServeSST, ...)
+}
 
-# Open Group values that count. Compared ignoring upper/lower case and extra
+# Set to True to also require the ticket's Open Group to be one of
+# OPEN_GROUPS below.
+FILTER_BY_OPEN_GROUP = False
+
+# Open Group values that count (only used when FILTER_BY_OPEN_GROUP = True). Compared ignoring upper/lower case and extra
 # spaces (the export writes "...EHDD 365565  Parallelbetrieb" with two spaces).
 OPEN_GROUPS = [
     "EHDD Backoffice Support AUDI Germany",
@@ -107,6 +117,7 @@ OPEN_GROUPS = [
     "Service Desk AUDI Germany EHDD 365565 Parallelbetrieb",
 ]
 SELF_SERVICE_CATEGORY = "myServe"
+CHAT_CATEGORY = "HCL Chats"
 SC_VOLUME_CATEGORY = "Audi"
 
 WEEKDAYS_DE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag",
@@ -286,46 +297,54 @@ def _column(header, wanted):
     return None
 
 
-def load_tickets(path, report_date):
-    """Anrufe Netto and SelfService from the IM Raw Data Report.
+def _code_matches(code, rule):
+    how, text = rule
+    if how == "equals":
+        return code.str.lower() == text.lower()
+    if how == "contains":
+        return code.str.contains(text, case=False, regex=False)
+    raise ValueError(f"Unknown Call Code rule {rule!r}")
 
-    Every sheet with "Open Time", "Open Group" and "Call Code" columns is used
-    (Incident Records and Request Records). The header row is searched for,
-    because the incident sheet has a title block above it."""
+
+def load_tickets(path, report_date):
+    """Anrufe Netto, Mail, Chat and SelfService from the IM Raw Data Report.
+
+    Every sheet with "Open Time" and "Call Code" columns is used (Incident
+    Records and Request Records). The header row is searched for, because the
+    incident sheet has a title block above it."""
     groups = {_norm(g) for g in OPEN_GROUPS}
-    result = {"netto": 0, "selfservice": 0, "per_sheet": {}}
+    needed = ["open time", "call code"] + (["open group"] if FILTER_BY_OPEN_GROUP else [])
+    result = {key: 0 for key in CALL_CODE_RULES}
+    result["per_sheet"] = {}
     used = 0
     for name, raw in pd.read_excel(path, sheet_name=None, header=None).items():
         header_row = next(
             (i for i in range(min(25, len(raw)))
-             if {"open group", "call code"} <= {_norm(v) for v in raw.iloc[i]}),
+             if all(_column(list(raw.iloc[i]), k) is not None for k in needed)),
             None)
         if header_row is None:
-            print(f"  (sheet '{name}' skipped: no 'Open Group' / 'Call Code' header)")
+            print(f"  (sheet '{name}' skipped: no header with "
+                  f"{', '.join(repr(k.title()) for k in needed)})")
             continue
         header = list(raw.iloc[header_row])
-        cols = {k: _column(header, k) for k in ("open time", "open group", "call code")}
-        if None in cols.values():
-            print(f"  (sheet '{name}' skipped: missing column(s) "
-                  f"{[k for k, v in cols.items() if v is None]})")
-            continue
+        cols = {k: _column(header, k) for k in needed}
         rows = raw.iloc[header_row + 1:].dropna(how="all")
         opened = pd.to_datetime(rows.iloc[:, cols["open time"]],
                                 errors="coerce", dayfirst=True)
-        group_ok = rows.iloc[:, cols["open group"]].map(_norm).isin(groups)
         code = rows.iloc[:, cols["call code"]].fillna("").astype(str).str.strip()
-        selected = (opened.dt.date == report_date) & group_ok
+        selected = opened.dt.date == report_date
+        if FILTER_BY_OPEN_GROUP:
+            selected &= rows.iloc[:, cols["open group"]].map(_norm).isin(groups)
 
-        netto = int((selected & (code.str.lower() == PHONE_CALL_CODE.lower())).sum())
-        selfservice = int((selected & code.str.contains(
-            SELF_SERVICE_KEYWORD, case=False, regex=False)).sum())
-        result["netto"] += netto
-        result["selfservice"] += selfservice
-        result["per_sheet"][name] = (netto, selfservice)
+        counts = {key: int((selected & _code_matches(code, rule)).sum())
+                  for key, rule in CALL_CODE_RULES.items()}
+        for key, n in counts.items():
+            result[key] += n
+        result["per_sheet"][name] = counts
         used += 1
     if not used:
-        sys.exit("No sheet with 'Open Time', 'Open Group' and 'Call Code' "
-                 f"columns found in {path.name}.")
+        sys.exit("No sheet with 'Open Time' and 'Call Code' columns found in "
+                 f"{path.name}.")
     return result
 
 
@@ -474,6 +493,43 @@ def set_notes(slide, text):
 # --------------------------------------------------------------------------- #
 # Slide builders
 # --------------------------------------------------------------------------- #
+def _next_shape_id(slide):
+    ids = [int(e.get("id")) for e in slide.shapes._spTree.iter(qn("p:cNvPr"))]
+    return max(ids, default=0) + 1
+
+
+def clone_label(slide, src, name, text):
+    """Copy of a text box (same font, size, colour) with new text."""
+    el = copy.deepcopy(src._element)
+    cnv = el.find(".//" + qn("p:cNvPr"))
+    cnv.set("id", str(_next_shape_id(slide)))
+    cnv.set("name", name)
+    slide.shapes._spTree.append(el)
+    new = shape(slide, name)
+    set_single_text(new, text)
+    return new
+
+
+def clone_chart(slide, src, name):
+    """Copy of a bar chart with its own chart part and workbook, so it can
+    hold different data. The template has no Chat chart; it is made from the
+    Mail chart so it looks exactly the same."""
+    data = CategoryChartData()
+    data.categories = ["x"]
+    data.add_series("Volumen", (1,))
+    gf = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED,
+                                src.left, src.top, src.width, src.height, data)
+    gf.name = name
+    new_cs = gf.chart._chartSpace
+    rid = new_cs.find(qn("c:externalData")).get(qn("r:id"))
+    for child in list(new_cs):
+        new_cs.remove(child)
+    for child in src.chart._chartSpace:
+        new_cs.append(copy.deepcopy(child))
+    new_cs.find(qn("c:externalData")).set(qn("r:id"), rid)
+    return gf
+
+
 def build_slide1(slide, d):
     set_runs(shape(slide, "Text Placeholder 17").text_frame,
              {"DD/MM/YYYY": d.strftime("%d/%m/%Y")})
@@ -517,16 +573,19 @@ def build_slide2(slide, d, k):
         for r in val_s.text_frame.paragraphs[0].runs:
             r.font.size = Pt(GAUGE_VALUE_PT)
 
-    # ---- Volumes: four equal columns, Tagesvolumen = 3, SC Volumen = 1 ----
+    # ---- Volumes: five equal columns, Tagesvolumen = 4, SC Volumen = 1 ----
+    clone_label(slide, shape(slide, "TextBox 42"), "Chat Label", "Chat")
+    clone_chart(slide, shape(slide, "Chart 43"), "Chat Chart")
     gap = 0.3
-    col_w = (content_w - 3 * gap) / 4
-    col_x = [MARGIN_IN + i * (col_w + gap) for i in range(4)]
-    place(shape(slide, "TextBox 36"), x=col_x[0], y=3.35, w=3 * col_w + 2 * gap, h=0.35)
-    place(shape(slide, "TextBox 37"), x=col_x[3], y=3.35, w=col_w, h=0.35)
+    col_w = (content_w - 4 * gap) / 5
+    col_x = [MARGIN_IN + i * (col_w + gap) for i in range(5)]
+    place(shape(slide, "TextBox 36"), x=col_x[0], y=3.35, w=4 * col_w + 3 * gap, h=0.35)
+    place(shape(slide, "TextBox 37"), x=col_x[4], y=3.35, w=col_w, h=0.35)
 
     columns = [
         ("TextBox 38", "Chart 39", ["Brutto", "Netto"], [k["answer"], k["netto"]]),
         ("TextBox 42", "Chart 43", ["Netto"], [k["mail"]]),
+        ("Chat Label", "Chat Chart", [CHAT_CATEGORY], [k["chat"]]),
         ("TextBox 44", "Chart 45", [SELF_SERVICE_CATEGORY], [k["selfservice"]]),
         ("TextBox 48", "Chart 9", [SC_VOLUME_CATEGORY], [k["sc_volume"]]),
     ]
@@ -534,7 +593,7 @@ def build_slide2(slide, d, k):
     for i, (lbl, ch, cats, vals) in enumerate(columns):
         lbl_s, ch_s = shape(slide, lbl), shape(slide, ch)
         place(lbl_s, x=col_x[i], y=3.80, w=col_w, h=0.27)
-        place(ch_s, y=4.05, w=1.8, h=1.25)
+        place(ch_s, y=4.05, w=min(1.8, col_w), h=1.25)
         center_x(ch_s, col_x[i] + col_w / 2)
         replace_bar(ch_s.chart, cats, vals, label_size_pt=9, axis_max=axis_max)
 
@@ -574,11 +633,14 @@ def build_slide3(slide, d, k):
         set_cell_text(cell, fmt_pct(value))
         set_cell_fill(cell, ksl_fill(shown, target))
 
-    # Volumes: four equal columns across the left block
-    col_w = left_w / 4
+    # Volumes: five equal columns across the left block
+    clone_label(slide, shape(slide, "TextBox 27"), "Chat Label", "Chat")
+    clone_chart(slide, shape(slide, "Chart 3"), "Chat Chart")
+    col_w = left_w / 5
     columns = [
         ("TextBox 23", "Chart 24", ["Brutto", "Netto"], [k["answer"], k["netto"]]),
         ("TextBox 27", "Chart 3", ["Netto"], [k["mail"]]),
+        ("Chat Label", "Chat Chart", [CHAT_CATEGORY], [k["chat"]]),
         ("TextBox 29", "Chart 30", [SELF_SERVICE_CATEGORY], [k["selfservice"]]),
         ("TextBox 33", "Chart 34", [SC_VOLUME_CATEGORY], [k["sc_volume"]]),
     ]
@@ -589,7 +651,7 @@ def build_slide3(slide, d, k):
         place(lbl_s, x=x0, y=3.17, w=col_w, h=0.28)
         for p in lbl_s.text_frame.paragraphs:
             p.alignment = PP_ALIGN.CENTER
-        place(ch_s, y=3.45, w=1.65, h=1.28)
+        place(ch_s, y=3.45, w=min(1.65, col_w - 0.1), h=1.28)
         center_x(ch_s, x0 + col_w / 2)
         replace_bar(ch_s.chart, cats, vals, label_size_pt=8, axis_max=axis_max)
 
@@ -602,7 +664,6 @@ def main():
     ap.add_argument("--template", help="template .pptx (default: found next to this script)")
     ap.add_argument("--data", help="folder with the QMetrics .csv and the IM Raw Data Report .xlsx")
     ap.add_argument("--output", help="output folder or .pptx file")
-    ap.add_argument("--mail", help="number of mails (asked if omitted)")
     ap.add_argument("--sc-volumen", dest="sc_volume",
                     help="SC Volumen (asked if omitted)")
     a = ap.parse_args()
@@ -620,7 +681,6 @@ def main():
     print(f"Report date: {WEEKDAYS_DE[d.weekday()]}, {d:%d.%m.%Y}")
 
     k.update(load_tickets(tk_path, d))
-    k["mail"] = ask_int(a.mail, f"Number of mails for {d:%d.%m.%Y}: ")
     k["sc_volume"] = ask_int(a.sc_volume, f"SC Volumen for {d:%d.%m.%Y}: ")
 
     out_name = template.name
@@ -638,7 +698,7 @@ def main():
     build_slide3(s3, d, k)
 
     src = (f"Quellen: {qm_path.name} (KSL, Anrufe Brutto), {tk_path.name} "
-           f"(Anrufe Netto, SelfService); Mail und SC Volumen manuell eingegeben. "
+           f"(Anrufe Netto, Mail, Chat, SelfService); SC Volumen manuell eingegeben. "
            f"Generiert am {datetime.now():%d.%m.%Y %H:%M}.")
     set_notes(s2, src)
     set_notes(s3, src)
@@ -649,10 +709,12 @@ def main():
   KSL 4 Tel. Annahmequote   : {k['answer']}/{k['offer']} = {k['ksl4']:.2f} %  (Ziel {KSL4_TARGET:.0f} %)
   Anrufe Brutto / Netto     : {k['answer']} / {k['netto']}
   Mail                      : {k['mail']}
+  Chat                      : {k['chat']}
   SelfService (myServe)     : {k['selfservice']}
   SC Volumen                : {k['sc_volume']}
-  Netto / SelfService per sheet (opened {d:%d.%m.%Y}, listed Open Groups):
-""" + "\n".join(f"    {n:<20}: {a} / {b}" for n, (a, b) in k["per_sheet"].items()) + f"""
+  Tickets opened {d:%d.%m.%Y}{' (listed Open Groups only)' if FILTER_BY_OPEN_GROUP else ''}, per sheet  Netto / Mail / Chat / SelfService:
+""" + "\n".join(f"    {n:<20}: {c['netto']} / {c['mail']} / {c['chat']} / {c['selfservice']}"
+                for n, c in k["per_sheet"].items()) + f"""
 
 Saved: {out_path}""")
 
