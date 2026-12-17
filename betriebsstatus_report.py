@@ -38,12 +38,12 @@ QMetrics export (CSV) and the IM Raw Data Report ticket export (XLSX, sheets
     python betriebsstatus_report.py \
         --data     ./data               # folder: 1 QMetrics .csv + 1 IM .xlsx
         --output   ./reports            # folder or full .pptx path
-        [--sc-volumen 507]              # asked interactively if omitted
+        [--ksl4 98,50]                  # asked interactively if omitted
 
 Folders are taken from the command line, else from the FILE PATHS block at the
 top of this file, else asked for at the prompt. The template is found next to
-this script (--template overrides that). SC Volumen is always asked for
-unless --sc-volumen is given, and KSL 4 unless --ksl4 is given.
+this script (--template overrides that). KSL 4 is always asked for unless
+--ksl4 is given.
 
 Figures
 -------
@@ -57,7 +57,7 @@ the report date, split by Call Code (see CALL_CODE_RULES):
   Chat                       = Call Code "Chat"
   SelfService                = Call Code containing "myServe"
   and whose Open Group is in OPEN_GROUPS (switch: FILTER_BY_OPEN_GROUP)
-SC Volumen                   = entered by the user
+SC Volumen                   = Anrufe Netto + Mail + Chat + SelfService
 Beschwerden (slide 3 table)  = DATA_FOLDER/Beschwerde/*.xlsx, rows whose
                                "Opened At" is on the report date:
                                Ticketnummer = Complaint Ticket,
@@ -220,23 +220,6 @@ def ask_percent(value, prompt):
         value = None
 
 
-def ask_int(value, prompt):
-    while True:
-        if value is None or str(value).strip() == "":
-            value = input(prompt).strip()
-        try:
-            n = int(str(value).strip())
-            if n >= 0:
-                return n
-        except ValueError:
-            pass
-        print("  Please enter a whole number >= 0.")
-        value = None
-
-
-# --------------------------------------------------------------------------- #
-# Data
-# --------------------------------------------------------------------------- #
 def _date_from_name(qmetrics_path):
     """Fallback only: 30Nov26 / 30-11-2026 / 30.11.2026 in the file name."""
     name = qmetrics_path.stem
@@ -769,8 +752,6 @@ def main():
     ap.add_argument("--data", help="folder with the QMetrics .csv and the IM Raw Data Report .xlsx")
     ap.add_argument("--output", help="output folder or .pptx file")
     ap.add_argument("--ksl4", help="KSL 4 Tel. Annahmequote in %% (asked if omitted)")
-    ap.add_argument("--sc-volumen", dest="sc_volume",
-                    help="SC Volumen (asked if omitted)")
     a = ap.parse_args()
 
     template = (ask_path(a.template, "Path to the PowerPoint template (.pptx): ")
@@ -788,7 +769,7 @@ def main():
     k.update(load_tickets(tk_path, d))
     k["complaints"] = load_complaints(data_dir, d)
     k["ksl4"] = ask_percent(a.ksl4, f"KSL 4 Tel. Annahmequote for {d:%d.%m.%Y} (%): ")
-    k["sc_volume"] = ask_int(a.sc_volume, f"SC Volumen for {d:%d.%m.%Y}: ")
+    k["sc_volume"] = k["netto"] + k["mail"] + k["chat"] + k["selfservice"]
 
     out_name = template.name
     for token in ("TT-MM-JJJJ", "TTMMJJJJ"):
@@ -807,7 +788,7 @@ def main():
         fill_complaints(shape(s3, "Table 40"), k["complaints"])
 
     src = (f"Quellen: {qm_path.name} (KSL, Anrufe Brutto), {tk_path.name} "
-           f"(Anrufe Netto, Mail, Chat, SelfService); KSL 4 und SC Volumen manuell eingegeben. "
+           f"(Anrufe Netto, Mail, Chat, SelfService); KSL 4 manuell eingegeben; SC Volumen = Netto + Mail + Chat + SelfService. "
            f"Generiert am {datetime.now():%d.%m.%Y %H:%M}.")
     set_notes(s2, src)
     set_notes(s3, src)
@@ -820,7 +801,7 @@ def main():
   Mail                      : {k['mail']}
   Chat                      : {k['chat']}
   SelfService (myServe)     : {k['selfservice']}
-  SC Volumen                : {k['sc_volume']}
+  SC Volumen                : {k['sc_volume']}  (= {k['netto']} + {k['mail']} + {k['chat']} + {k['selfservice']})
   Beschwerden               : {len(k['complaints'])}""" + "".join(
     f"\n    {t}  {o}  {g}  {st}" for t, o, g, st in k["complaints"]) + f"""
   Tickets opened {d:%d.%m.%Y}{' (listed Open Groups only)' if FILTER_BY_OPEN_GROUP else ''}, per sheet  Netto / Mail / Chat / SelfService:
