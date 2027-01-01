@@ -5,8 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Weekly service review builder</title>
 <meta name="claude:search" content="A browser tool that builds a weekly service review PowerPoint deck. The deck template is built in: you drop in the weekly queue export and the CSAT survey export, plus an optional picture, and it fills the KSL table, the offered-calls chart and the customer satisfaction chart, then downloads the new .pptx. Plain ruled layout with file slots and a results table; a report generator or deck builder.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap">
 <style>
 :root{color-scheme:light dark;
   --bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#221f1c);--ink:light-dark(#111,#eeebe6);
@@ -14,7 +12,7 @@
   --ok:light-dark(#0a7d3b,#4fd186);--warn:light-dark(#9a6a00,#ffc24a);--bad:light-dark(#c8371e,#ff6a4d)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;overflow-x:clip}
 main{max-width:1240px;margin:0 auto;padding:32px 20px 56px}
 h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:700}
 h2{font-size:20px;margin:0 0 12px}
@@ -102,8 +100,9 @@ ul.notes li.w{color:var(--warn)}
 </main>
 
 <!-- Built-in deck template: base64 of the .pptx, filled in by embed_template.py. -->
-<script type="text/plain" id="template-data"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script id="builtin-template" type="application/octet-stream" data-name=""></script>
+<!-- JSZip 3.10.1 (MIT). embed_template.py puts the library itself here, so the page needs no internet. -->
+<script src="vendor/jszip.min.js"></script>
 <script>
 {
 // ------------------------------------------------------------------ settings
@@ -607,19 +606,19 @@ async function loadCsat(file, weekStart) {
 }
 
 // ------------------------------------------------------------------ build
-// The deck template is built into this page by embed_template.py, as
-// window.WSR_TEMPLATE (base64 of the .pptx). There is no template upload.
-function loadTemplate() {
-  const block = document.querySelector('script[type="text/plain"]#template-data');
-  const b64 = (window.WSR_TEMPLATE || block?.textContent || "").replace(/\s+/g, "");
+// ---------- built-in template (embedded in this file by embed_template.py) ----------
+function builtinTemplate() {
+  const el = document.getElementById("builtin-template");
+  const b64 = el ? el.textContent.trim() : "";
   if (!b64) return null;
   const bin = atob(b64), bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
+const BUILTIN = builtinTemplate();
 
 async function build(files) {
-  if (typeof JSZip === "undefined") throw new Error("The zip library did not load. Check the internet connection and reload the page.");
+  if (typeof JSZip === "undefined") throw new Error("The zip library is missing from this copy of the page. Use Weekly_Service_Review_Builder.html.");
   const notes = [];
   const daily = await loadQueue(files.queue);
   const first = daily[0].day, last = daily.at(-1).day;
@@ -629,9 +628,8 @@ async function build(files) {
   const csat = await loadCsat(files.survey, weekStart);
   if (!csat.length) notes.push(["w", "No surveys were found for this week."]);
 
-  const tpl = loadTemplate();
-  if (!tpl) throw new Error("The built-in deck is missing from this copy of the page (this is the code-only copy). Use Weekly_Service_Review_Builder.html.");
-  const pkg = new Pkg(await JSZip.loadAsync(tpl));
+  if (!BUILTIN) throw new Error("The built-in deck is missing from this copy of the page (this is the code-only copy). Use Weekly_Service_Review_Builder.html.");
+  const pkg = new Pkg(await JSZip.loadAsync(BUILTIN));
   if (!pkg.has("ppt/presentation.xml")) throw new Error("The built-in deck template is not a PowerPoint deck.");
   const slides = await listSlides(pkg);
 
