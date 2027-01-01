@@ -127,7 +127,9 @@
 </main>
 
 <script id="builtin-template" type="application/octet-stream" data-name=""></script>
-<script>window.WSR_BLOCKED = []; document.addEventListener("securitypolicyviolation", e => window.WSR_BLOCKED.push(e.violatedDirective + " " + (e.blockedURI || "inline")));</script>
+<script>window.WSR_BLOCKED = []; window.WSR_ERRORS = [];
+document.addEventListener("securitypolicyviolation", e => window.WSR_BLOCKED.push(e.violatedDirective + " " + (e.blockedURI || "inline")));
+window.addEventListener("error", e => window.WSR_ERRORS.push(`${e.message} (line ${e.lineno}:${e.colno})`), true);</script>
 <script src="vendor/jszip.min.js"></script>
 <script>/* Audi EHD – Weekly Service Review: report engine (browser).
  *
@@ -144,18 +146,109 @@
 
 class ReportError extends Error {}
 
-// JSZip, wherever the page's environment put it
+
+// ------------------------------------------------------------------ MiniZip
+// A small zip reader/writer with the part of the JSZip API this page uses
+// (loadAsync, file, generateAsync). It uses the browser's own
+// DecompressionStream / CompressionStream, so it needs no library. Used
+// whenever JSZip is not available.
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function streamBytes(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+const toBytes = d => typeof d === "string" ? new TextEncoder().encode(d)
+  : d instanceof Uint8Array ? d : new Uint8Array(d);
+
+class MiniZip {
+  constructor() { this.entries = new Map(); }
+  static async loadAsync(data) {
+    const buf = toBytes(data), dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new ReportError("The file is not a valid zip (.pptx / .xlsx) file.");
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const z = new MiniZip(), dec = new TextDecoder("utf-8");
+    for (let i = 0; i < count; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new ReportError("The zip directory is damaged.");
+      const method = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true);
+      const csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
+      const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      const lho = dv.getUint32(p + 42, true);
+      const name = dec.decode(buf.subarray(p + 46, p + 46 + nlen));
+      const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+      if (!name.endsWith("/")) z.entries.set(name, {method, crc, csize, usize, raw: buf.subarray(start, start + csize)});
+      p += 46 + nlen + xlen + clen;
+    }
+    return z;
+  }
+  file(name, data) {
+    if (data !== undefined) { this.entries.set(name, {data: toBytes(data)}); return this; }
+    const e = this.entries.get(name);
+    if (!e) return null;
+    return {name, async: async type => {
+      let b = e.data;
+      if (!b) b = e.method === 0 ? e.raw : await streamBytes(e.raw, new DecompressionStream("deflate-raw"));
+      if (type === "string" || type === "text") return new TextDecoder("utf-8").decode(b);
+      if (type === "arraybuffer") return b.slice().buffer;
+      return b;
+    }};
+  }
+  async generateAsync(opts = {}) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    let offset = 0;
+    for (const [name, e] of this.entries) {
+      let method, crc, csize, usize, body;
+      if (e.data) {
+        usize = e.data.length; crc = crc32(e.data);
+        const deflated = await streamBytes(e.data, new CompressionStream("deflate-raw"));
+        if (deflated.length < usize) { method = 8; body = deflated; } else { method = 0; body = e.data; }
+        csize = body.length;
+      } else ({method, crc, csize, usize, raw: body} = e);
+      const nb = enc.encode(name);
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+      lh.setUint16(8, method, true); lh.setUint16(10, 0, true); lh.setUint16(12, 33, true);
+      lh.setUint32(14, crc, true); lh.setUint32(18, csize, true); lh.setUint32(22, usize, true);
+      lh.setUint16(26, nb.length, true); lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), nb, body);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+      ch.setUint16(10, method, true); ch.setUint16(12, 0, true); ch.setUint16(14, 33, true);
+      ch.setUint32(16, crc, true); ch.setUint32(20, csize, true); ch.setUint32(24, usize, true);
+      ch.setUint16(28, nb.length, true); ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), nb);
+      offset += 30 + nb.length + body.length;
+    }
+    const cdSize = central.reduce((n, b) => n + b.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, this.entries.size, true); end.setUint16(10, this.entries.size, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+    const blob = new Blob([...parts, ...central, new Uint8Array(end.buffer)], {type: opts.mimeType || "application/zip"});
+    return opts.type === "blob" ? blob : new Uint8Array(await blob.arrayBuffer());
+  }
+}
+
+// JSZip if it loaded, otherwise the built-in MiniZip
 function zipLib() {
-  const z = (typeof JSZip !== "undefined" && JSZip) || global.JSZip || (typeof self !== "undefined" && self.JSZip) ||
-            (global.module && global.module.exports && global.module.exports.loadAsync && global.module.exports);
-  if (!z) throw new ReportError(zipMissing());
-  return z;
+  if (!global.WSR_FORCE_MINIZIP) {
+    const z = (typeof JSZip !== "undefined" && JSZip) || global.JSZip || (typeof self !== "undefined" && self.JSZip) ||
+              (global.module && global.module.exports && global.module.exports.loadAsync && global.module.exports);
+    if (z) return z;
+  }
+  if (typeof DecompressionStream !== "undefined" && typeof CompressionStream !== "undefined") return MiniZip;
+  throw new ReportError(zipMissing());
 }
 function zipMissing() {
   const blocked = (global.WSR_BLOCKED || []).join(", ") || "none";
-  return "The zip library (JSZip) did not load in this viewer. Please send these details: " +
-    `JSZip: ${typeof global.JSZip}; define: ${typeof global.define}; module: ${typeof global.module}; ` +
-    `blocked by the page's security policy: ${blocked}; browser: ${navigator.userAgent}`;
+  const errors = (global.WSR_ERRORS || []).join(" | ") || "none";
+  return "No zip support in this browser. Please send these details: " +
+    `JSZip: ${typeof global.JSZip}; script errors: ${errors}; blocked: ${blocked}; browser: ${navigator.userAgent}`;
 }
 
 // ------------------------------------------------------------------ settings
