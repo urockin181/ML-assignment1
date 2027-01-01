@@ -88,6 +88,8 @@ from pptx.util import Emu, Inches, Pt
 
 # --------------------------------------------------------------------------- #
 # Constants
+# The browser version (web/engine.js -> betriebsstatus_generator.html) uses the
+# same rules; change both when a rule changes.
 # --------------------------------------------------------------------------- #
 KSL2_TARGET = 90.0   # % – Tel. Erreichbarkeit
 KSL4_TARGET = 95.0   # % – Tel. Annahmequote

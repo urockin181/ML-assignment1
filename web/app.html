@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Betriebsstatus Generator</title>
+<style>
+  :root {
+    --blue: #0058AB; --ink: #121A38; --muted: #5b6478; --line: #d9dde6;
+    --bg: #f4f6fa; --card: #fff; --ok: #D6EFDA; --warn: #FFE0B3; --nok: #F8D7DC;
+    --err: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 "Segoe UI", Ubuntu, system-ui, sans-serif;
+         color: var(--ink); background: var(--bg); }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  h2 { font-size: 16px; margin: 0 0 12px; display: flex; gap: 10px; align-items: center; }
+  h2 .n { background: var(--blue); color: #fff; border-radius: 50%; width: 24px; height: 24px;
+          display: inline-grid; place-items: center; font-size: 13px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+            padding: 18px 20px; margin-bottom: 16px; }
+  .slots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  @media (max-width: 700px) { .slots { grid-template-columns: 1fr; } }
+  .slot { border: 1.5px dashed var(--line); border-radius: 8px; padding: 12px 14px;
+          cursor: pointer; position: relative; transition: border-color .15s, background .15s; }
+  .slot:hover, .slot.drag { border-color: var(--blue); background: #f0f5fb; }
+  .slot.filled { border-style: solid; border-color: #9fc0e3; background: #f7fafd; }
+  .slot.bad { border-color: var(--err); background: #fdf3f2; }
+  .slot input { display: none; }
+  .slot .t { font-weight: 600; }
+  .slot .opt { font-weight: 400; color: var(--muted); font-size: 13px; }
+  .slot .h { color: var(--muted); font-size: 13px; }
+  .slot .f { margin-top: 6px; font-size: 13px; word-break: break-all; }
+  .slot .f b { color: var(--blue); font-weight: 600; }
+  .slot .x { position: absolute; top: 8px; right: 10px; border: 0; background: none;
+             color: var(--muted); cursor: pointer; font-size: 13px; }
+  .slot .x:hover { color: var(--err); }
+  .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+  .figs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  @media (max-width: 700px) { .figs { grid-template-columns: repeat(2, 1fr); } }
+  .fig { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .fig .l { color: var(--muted); font-size: 12.5px; }
+  .fig .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .fig .s { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .fig.ok { background: var(--ok); } .fig.warn { background: var(--warn); } .fig.nok { background: var(--nok); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin-top: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .date { font-size: 18px; font-weight: 600; margin-bottom: 12px; }
+  .row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+  label.in { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+  label.in input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+                   width: 160px; }
+  label.in input:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
+  .chip { display: inline-block; padding: 8px 12px; border-radius: 6px; font-weight: 600; }
+  button.go { font: inherit; font-weight: 600; background: var(--blue); color: #fff; border: 0;
+              border-radius: 6px; padding: 10px 18px; cursor: pointer; }
+  button.go:disabled { background: #9aa6b8; cursor: not-allowed; }
+  .msg { margin-top: 12px; font-size: 14px; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: #1b6b35; }
+  ul.notes { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .muted { color: var(--muted); }
+  details { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  details summary { cursor: pointer; }
+  details ul { margin: 6px 0 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Audi EHD – Täglicher Betriebsstatus</h1>
+  <p class="sub">Drop today's exports in, check the figures, enter KSL 4, download the deck.
+    Everything runs in this browser: no file leaves your computer.</p>
+
+  <section>
+    <h2><span class="n">1</span> Files</h2>
+    <div class="slots">
+      <div class="slot" data-slot="qmetrics">
+        <input type="file" accept=".csv">
+        <div class="t">QMetrics export</div>
+        <div class="h">.csv – KSL 2, Anrufe Brutto, report date</div>
+        <div class="f"></div>
+      </div>
+      <div class="slot" data-slot="tickets">
+        <input type="file" accept=".xlsx,.xlsm,.xls">
+        <div class="t">IM Raw Data Report</div>
+        <div class="h">.xlsx – Netto, Mail, Chat, SelfService</div>
+        <div class="f"></div>
+      </div>
+      <div class="slot" data-slot="complaints">
+        <input type="file" accept=".xlsx,.xlsm,.xls">
+        <div class="t">Beschwerde Management <span class="opt">(optional)</span></div>
+        <div class="h">.xlsx – Beschwerden table on slide 3</div>
+        <div class="f"></div>
+      </div>
+      <div class="slot" data-slot="template">
+        <input type="file" accept=".pptx">
+        <div class="t">PowerPoint template</div>
+        <div class="h">.pptx – kept in this browser for next time</div>
+        <div class="f"></div>
+      </div>
+    </div>
+    <p class="hint">Click a box to choose a file, or drop all files anywhere on the page – each is put in the right box.</p>
+  </section>
+
+  <section id="figures" hidden>
+    <h2><span class="n">2</span> Figures</h2>
+    <div class="date" id="date"></div>
+    <div class="figs" id="figs"></div>
+    <table id="sheets"></table>
+    <div id="complaintsBox"></div>
+    <ul class="notes" id="notes"></ul>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span> KSL 4 and download</h2>
+    <div class="row">
+      <label class="in">KSL 4 – Tel. Annahmequote (%)
+        <input id="ksl4" inputmode="decimal" placeholder="e.g. 98,50" autocomplete="off">
+      </label>
+      <span class="chip" id="ksl4chip" hidden></span>
+      <button class="go" id="go" disabled>Generate &amp; download .pptx</button>
+    </div>
+    <div class="msg" id="msg"></div>
+    <details>
+      <summary>Rules used</summary>
+      <ul id="rules"></ul>
+    </details>
+  </section>
+</main>
+
+<script>/*__JSZIP__*/</script>
+<script>/*__XLSX__*/</script>
+<script>/*__ENGINE__*/</script>
+<script>
+(function () {
+"use strict";
+const files = {qmetrics: null, tickets: null, complaints: null, template: null};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const fmtInt = n => n.toLocaleString("de-DE");
+let analysis = null;
+
+// ---------- template kept in the browser (IndexedDB) ----------
+const DB = "betriebsstatus", STORE = "files";
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbPut(key, val) {
+  try { const db = await idb(); db.transaction(STORE, "readwrite").objectStore(STORE).put(val, key); }
+  catch (e) { /* storage blocked: the template is simply asked for again */ }
+}
+async function idbGet(key) {
+  try {
+    const db = await idb();
+    return await new Promise(res => {
+      const r = db.transaction(STORE).objectStore(STORE).get(key);
+      r.onsuccess = () => res(r.result || null); r.onerror = () => res(null);
+    });
+  } catch (e) { return null; }
+}
+async function idbDel(key) {
+  try { const db = await idb(); db.transaction(STORE, "readwrite").objectStore(STORE).delete(key); }
+  catch (e) {}
+}
+
+// ---------- slots ----------
+const slotEl = name => document.querySelector(`.slot[data-slot="${name}"]`);
+function showSlot(name, extra = "") {
+  const el = slotEl(name), f = files[name];
+  el.classList.toggle("filled", !!f);
+  el.classList.remove("bad");
+  el.querySelector(".f").innerHTML = f
+    ? `<b>${esc(f.name)}</b> <span class="muted">(${(f.data.byteLength / 1024).toFixed(0)} KB)</span>${extra}`
+    : "";
+  let x = el.querySelector(".x");
+  if (f && !x) {
+    x = document.createElement("button");
+    x.className = "x"; x.type = "button"; x.title = "Remove"; x.textContent = "✕";
+    x.addEventListener("click", ev => { ev.stopPropagation(); clearSlot(name); });
+    el.appendChild(x);
+  } else if (!f && x) x.remove();
+}
+function clearSlot(name) {
+  files[name] = null;
+  slotEl(name).querySelector("input").value = "";
+  if (name === "template") idbDel("template");
+  showSlot(name);
+  refresh();
+}
+async function readFile(file) { return {name: file.name, data: await file.arrayBuffer()}; }
+
+async function setSlot(name, file) {
+  files[name] = await readFile(file);
+  if (name === "template") {
+    idbPut("template", {name: files.template.name, data: files.template.data});
+  }
+  showSlot(name);
+  refresh();
+}
+
+// Which box a dropped file belongs in
+function classify(f) {
+  const n = f.name.toLowerCase();
+  if (n.endsWith(".pptx")) return "template";
+  if (n.endsWith(".csv")) return "qmetrics";
+  if (/\.xls[xm]?$/.test(n)) {
+    try {
+      const wb = XLSX.read(new Uint8Array(f.data), {type: "array", sheetRows: 30});
+      for (const s of wb.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[s], {header: 1, defval: ""});
+        const text = rows.flat().join("|").toLowerCase();
+        if (text.includes("complaint ticket")) return "complaints";
+        if (text.includes("call code")) return "tickets";
+      }
+    } catch (e) {}
+    return /beschwerde|complaint/.test(n) ? "complaints" : "tickets";
+  }
+  return null;
+}
+
+for (const el of document.querySelectorAll(".slot")) {
+  const name = el.dataset.slot, input = el.querySelector("input");
+  el.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => input.files[0] && setSlot(name, input.files[0]));
+  el.addEventListener("dragover", ev => { ev.preventDefault(); ev.stopPropagation(); el.classList.add("drag"); });
+  el.addEventListener("dragleave", () => el.classList.remove("drag"));
+  el.addEventListener("drop", ev => {
+    ev.preventDefault(); ev.stopPropagation(); el.classList.remove("drag");
+    if (ev.dataTransfer.files.length === 1) setSlot(name, ev.dataTransfer.files[0]);
+    else dropMany(ev.dataTransfer.files);
+  });
+}
+document.addEventListener("dragover", ev => ev.preventDefault());
+document.addEventListener("drop", ev => { ev.preventDefault(); dropMany(ev.dataTransfer.files); });
+
+async function dropMany(list) {
+  const skipped = [];
+  for (const file of list) {
+    if (file.name.startsWith("~$")) continue;       // Office lock files
+    const f = await readFile(file);
+    const slot = classify(f);
+    if (!slot) { skipped.push(file.name); continue; }
+    files[slot] = f;
+    if (slot === "template") idbPut("template", {name: f.name, data: f.data});
+    showSlot(slot);
+  }
+  refresh();
+  if (skipped.length) setMsg(`Not used: ${skipped.join(", ")}`, "err");
+}
+
+// ---------- figures ----------
+function fillClass(v, target) {
+  return {[BS.CFG.OK_FILL]: "ok", [BS.CFG.WARN_FILL]: "warn", [BS.CFG.NOK_FILL]: "nok"}[BS.kslFill(BS.roundPct(v), target)];
+}
+function fig(label, value, sub = "", cls = "") {
+  return `<div class="fig ${cls}"><div class="l">${esc(label)}</div><div class="v">${value}</div><div class="s">${sub}</div></div>`;
+}
+function setMsg(text, kind = "") { const m = $("msg"); m.textContent = text; m.className = "msg " + kind; }
+
+function refresh() {
+  analysis = null;
+  $("figures").hidden = true;
+  setMsg("");
+  if (files.qmetrics && files.tickets) {
+    try {
+      analysis = BS.analyse(files);
+      renderFigures(analysis);
+    } catch (e) {
+      setMsg(e instanceof BS.ReportError ? e.message : `Could not read the files: ${e.message}`, "err");
+      console.error(e);
+    }
+  }
+  updateKsl4();
+}
+
+function renderFigures(a) {
+  const k = a.figures, C = BS.CFG;
+  $("figures").hidden = false;
+  $("date").textContent = `Report date: ${BS.weekdayDe(a.date)}, ${BS.fmtDots(a.date)}`;
+  $("figs").innerHTML = [
+    fig("KSL 2 – Tel. Erreichbarkeit", BS.fmtPct(k.ksl2),
+        `${fmtInt(k.handled_in_sla)} / ${fmtInt(k.answer)} · Ziel ${C.KSL2_TARGET} %`, fillClass(k.ksl2, C.KSL2_TARGET)),
+    fig("Anrufe Brutto", fmtInt(k.answer), "QMetrics Answer"),
+    fig("Anrufe Netto", fmtInt(k.netto), "Call Code Phone"),
+    fig("Mail", fmtInt(k.mail), "Call Code E-Mail"),
+    fig("Chat", fmtInt(k.chat), "Call Code Chat"),
+    fig("SelfService", fmtInt(k.selfservice), "Call Code contains myServe"),
+    fig("SC Volumen", fmtInt(k.sc_volume), `${k.netto} + ${k.mail} + ${k.chat} + ${k.selfservice}`),
+    fig("Beschwerden", fmtInt(k.complaints.length), files.complaints ? "opened on the report date" : "no file"),
+  ].join("");
+  $("sheets").innerHTML =
+    `<tr><th>Sheet (tickets opened ${BS.fmtDots(a.date)}${C.FILTER_BY_OPEN_GROUP ? ", listed Open Groups" : ""})</th>` +
+    `<th class="num">Netto</th><th class="num">Mail</th><th class="num">Chat</th><th class="num">SelfService</th></tr>` +
+    Object.entries(k.per_sheet).map(([n, c]) =>
+      `<tr><td>${esc(n)}</td><td class="num">${c.netto}</td><td class="num">${c.mail}</td>` +
+      `<td class="num">${c.chat}</td><td class="num">${c.selfservice}</td></tr>`).join("");
+  $("complaintsBox").innerHTML = k.complaints.length
+    ? `<table><tr><th>Ticketnummer</th><th>Open time</th><th>Verursacher</th><th>Status</th></tr>` +
+      k.complaints.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("") + `</table>`
+    : "";
+  $("notes").innerHTML = a.notes.map(n => `<li>${esc(n)}</li>`).join("");
+}
+
+function updateKsl4() {
+  const v = BS.parsePercent($("ksl4").value);
+  const chip = $("ksl4chip");
+  if (v == null) chip.hidden = true;
+  else {
+    chip.hidden = false;
+    chip.textContent = `${BS.fmtPct(v)} · Ziel ${BS.CFG.KSL4_TARGET} %`;
+    chip.style.background = "#" + BS.kslFill(BS.roundPct(v), BS.CFG.KSL4_TARGET);
+  }
+  const missing = [];
+  if (!files.qmetrics) missing.push("QMetrics export");
+  if (!files.tickets) missing.push("IM Raw Data Report");
+  if (!files.template) missing.push("template");
+  if (v == null) missing.push("KSL 4");
+  const go = $("go");
+  go.disabled = !!missing.length || !analysis;
+  go.title = missing.length ? `Missing: ${missing.join(", ")}` : "";
+}
+$("ksl4").addEventListener("input", updateKsl4);
+$("ksl4").addEventListener("keydown", ev => { if (ev.key === "Enter" && !$("go").disabled) $("go").click(); });
+
+$("go").addEventListener("click", async () => {
+  const go = $("go");
+  go.disabled = true;
+  setMsg("Building the deck …");
+  try {
+    const r = await BS.buildReport(Object.assign({ksl4: $("ksl4").value}, files));
+    const url = URL.createObjectURL(r.blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = r.fileName;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setMsg(`Downloaded: ${r.fileName}`, "ok");
+  } catch (e) {
+    setMsg(e instanceof BS.ReportError ? e.message : `Something went wrong: ${e.message}`, "err");
+    console.error(e);
+  } finally { updateKsl4(); }
+});
+
+// ---------- rules ----------
+const C = BS.CFG;
+$("rules").innerHTML = [
+  "Report date: the most frequent date in the QMetrics “Interval Start” column (file name as fallback).",
+  "KSL 2 = sum(Handled In SLA) / sum(Answer); Anrufe Brutto = sum(Answer).",
+  `Tickets (Incident + Request sheets): Open Time on the report date${C.FILTER_BY_OPEN_GROUP ? " and Open Group in: " + C.OPEN_GROUPS.join("; ") : ""}.`,
+  "Netto = Call Code “Phone”; Mail = “E-Mail”; Chat = “Chat”; SelfService = contains “myServe”.",
+  "SC Volumen = Netto + Mail + Chat + SelfService.",
+  `KSL cells on slide 3: green ≥ target (KSL 2 ${C.KSL2_TARGET} %, KSL 4 ${C.KSL4_TARGET} %), orange ≥ ${C.WARN_LIMIT} %, red below.`,
+  "Beschwerden: rows whose “Opened At” is on the report date.",
+].map(t => `<li>${esc(t)}</li>`).join("");
+
+// ---------- start ----------
+idbGet("template").then(t => {
+  if (t && !files.template) {
+    files.template = t;
+    showSlot("template", ' <span class="muted">– from last time</span>');
+    updateKsl4();
+  }
+});
+updateKsl4();
+})();
+</script>
+</body>
+</html>
