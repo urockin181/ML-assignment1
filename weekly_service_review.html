@@ -25,6 +25,7 @@ section{background:var(--panel);padding:22px;border-top:4px solid var(--ink)}
 .slot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:14px 0;border-bottom:1px solid var(--rule)}
 .slot:first-of-type{padding-top:0}
 .slot b{font-weight:700}
+.slot[hidden]{display:none}
 .slot small{grid-column:1/-1;color:var(--mute);font-size:14px}
 .slot .name{grid-column:1/-1;font-size:14px;overflow-wrap:anywhere}
 .slot .name.set{color:var(--ok)}
@@ -72,6 +73,12 @@ ul.notes li.w{color:var(--warn)}
   <div class="grid">
     <section aria-labelledby="in-h">
       <h2 id="in-h">Files</h2>
+      <div class="slot" data-key="template" id="slot-template" hidden>
+        <b>Template deck <span class="req">*</span></b>
+        <label class="pick">Choose<input id="f-template" type="file" accept=".pptx"></label>
+        <small>This copy of the page has no deck built in. Choose the deck to fill (.pptx).</small>
+        <span class="name" id="n-template">No file chosen</span>
+      </div>
       <div class="slot" data-key="queue">
         <b>Queue export <span class="req">*</span></b>
         <label class="pick">Choose<input id="f-queue" type="file" accept=".csv,.xlsx"></label>
@@ -608,7 +615,8 @@ async function loadCsat(file, weekStart) {
 }
 
 // ------------------------------------------------------------------ build
-async function loadTemplate() {
+async function loadTemplate(uploaded) {
+  if (uploaded) return uploaded.arrayBuffer();
   const decode = b64 => {
     const bin = atob(b64.replace(/\s+/g, "")), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -631,7 +639,7 @@ async function loadTemplate() {
     const r = await fetch(new URL("template.pptx", document.baseURI));
     if (r.ok) return await r.arrayBuffer();
   } catch (e) {}
-  throw new Error("This copy of the page has no deck template built in. Open weekly_service_review_standalone.html instead.");
+  return null;
 }
 
 async function build(files) {
@@ -645,7 +653,9 @@ async function build(files) {
   const csat = await loadCsat(files.survey, weekStart);
   if (!csat.length) notes.push(["w", "No surveys were found for this week."]);
 
-  const pkg = new Pkg(await JSZip.loadAsync(await loadTemplate()));
+  const tpl = await loadTemplate(files.template);
+  if (!tpl) { showTemplateSlot(); throw new Error("No deck template was found in this copy of the page. Choose the deck under Template deck, then build again."); }
+  const pkg = new Pkg(await JSZip.loadAsync(tpl));
   if (!pkg.has("ppt/presentation.xml")) throw new Error("The built-in deck template is not a PowerPoint deck.");
   const slides = await listSlides(pkg);
 
@@ -674,7 +684,7 @@ async function build(files) {
 // ------------------------------------------------------------------ UI
 const $ = id => document.getElementById(id);
 const files = {};
-const keys = ["queue", "survey", "image"];
+const keys = ["template", "queue", "survey", "image"];
 const statusEl = $("status"), btn = $("build"), result = $("result");
 const say = (t, err) => { statusEl.textContent = t; statusEl.className = err ? "err" : ""; };
 const ready = () => { btn.disabled = !(files.queue && files.survey); };
@@ -692,6 +702,8 @@ for (const k of keys) {
   slot.addEventListener("dragleave", () => slot.classList.remove("drag"));
   slot.addEventListener("drop", e => { e.preventDefault(); slot.classList.remove("drag"); const f = e.dataTransfer.files[0]; if (f) setFile(k, f); });
 }
+
+function showTemplateSlot() { $("slot-template").hidden = false; }
 
 let downloads = null;
 try { window.claude?.use?.("downloads").then(d => { downloads = d; }).catch(() => {}); } catch (e) {}
