@@ -609,17 +609,29 @@ async function loadCsat(file, weekStart) {
 
 // ------------------------------------------------------------------ build
 async function loadTemplate() {
-  const b64 = document.getElementById("template-data")?.textContent.replace(/\s+/g, "") || "";
-  if (b64) {
-    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  const decode = b64 => {
+    const bin = atob(b64.replace(/\s+/g, "")), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return bytes;
+  };
+  // 1. built into this file by embed_template.py (standalone copy)
+  const inline = document.getElementById("template-data")?.textContent.trim();
+  if (inline) return decode(inline);
+  // 2. template.js beside the page (claude.ai page): sets window.WSR_TEMPLATE
+  if (!window.WSR_TEMPLATE) {
+    await new Promise(res => {
+      const s = document.createElement("script");
+      s.src = "template.js"; s.onload = res; s.onerror = res;
+      document.head.appendChild(s);
+    });
   }
+  if (window.WSR_TEMPLATE) return decode(window.WSR_TEMPLATE);
+  // 3. template.pptx beside the page
   try {
-    const r = await fetch("template.pptx");
+    const r = await fetch(new URL("template.pptx", document.baseURI));
     if (r.ok) return await r.arrayBuffer();
   } catch (e) {}
-  throw new Error("The built-in deck template is missing from this copy of the page.");
+  throw new Error("This copy of the page has no deck template built in. Open weekly_service_review_standalone.html instead.");
 }
 
 async function build(files) {
