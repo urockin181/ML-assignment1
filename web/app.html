@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!--__CSP__-->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Betriebsstatus Generator</title>
 <style>
@@ -85,13 +86,13 @@
         <div class="f"></div>
       </div>
       <div class="slot" data-slot="tickets">
-        <input type="file" accept=".xlsx,.xlsm,.xls">
+        <input type="file" accept=".xlsx,.xlsm">
         <div class="t">IM Raw Data Report</div>
         <div class="h">.xlsx – Netto, Mail, Chat, SelfService</div>
         <div class="f"></div>
       </div>
       <div class="slot" data-slot="complaints">
-        <input type="file" accept=".xlsx,.xlsm,.xls">
+        <input type="file" accept=".xlsx,.xlsm">
         <div class="t">Beschwerde Management <span class="opt">(optional)</span></div>
         <div class="h">.xlsx – Beschwerden table on slide 3</div>
         <div class="f"></div>
@@ -133,7 +134,6 @@
 </main>
 
 <script>/*__JSZIP__*/</script>
-<script>/*__XLSX__*/</script>
 <script>/*__ENGINE__*/</script>
 <script>
 (function () {
@@ -208,16 +208,15 @@ async function setSlot(name, file) {
 }
 
 // Which box a dropped file belongs in
-function classify(f) {
+async function classify(f) {
   const n = f.name.toLowerCase();
   if (n.endsWith(".pptx")) return "template";
   if (n.endsWith(".csv")) return "qmetrics";
-  if (/\.xls[xm]?$/.test(n)) {
+  if (/\.xls[xm]$/.test(n)) {
     try {
-      const wb = XLSX.read(new Uint8Array(f.data), {type: "array", sheetRows: 30});
-      for (const s of wb.SheetNames) {
-        const rows = XLSX.utils.sheet_to_json(wb.Sheets[s], {header: 1, defval: ""});
-        const text = rows.flat().join("|").toLowerCase();
+      const wb = await BS.readWorkbook(f);
+      for (const s of wb.sheets) {
+        const text = s.rows.slice(0, 30).flat().join("|").toLowerCase();
         if (text.includes("complaint ticket")) return "complaints";
         if (text.includes("call code")) return "tickets";
       }
@@ -244,16 +243,17 @@ document.addEventListener("drop", ev => { ev.preventDefault(); dropMany(ev.dataT
 
 async function dropMany(list) {
   const skipped = [];
+  setMsg("Reading the files …");
   for (const file of list) {
     if (file.name.startsWith("~$")) continue;       // Office lock files
     const f = await readFile(file);
-    const slot = classify(f);
+    const slot = await classify(f);
     if (!slot) { skipped.push(file.name); continue; }
     files[slot] = f;
     if (slot === "template") idbPut("template", {name: f.name, data: f.data});
     showSlot(slot);
   }
-  refresh();
+  await refresh();
   if (skipped.length) setMsg(`Not used: ${skipped.join(", ")}`, "err");
 }
 
@@ -266,15 +266,23 @@ function fig(label, value, sub = "", cls = "") {
 }
 function setMsg(text, kind = "") { const m = $("msg"); m.textContent = text; m.className = "msg " + kind; }
 
-function refresh() {
+let run = 0;
+async function refresh() {
+  const mine = ++run;
   analysis = null;
   $("figures").hidden = true;
   setMsg("");
+  updateKsl4();
   if (files.qmetrics && files.tickets) {
+    setMsg("Reading the files …");
     try {
-      analysis = BS.analyse(files);
+      const a = await BS.analyse(files);
+      if (mine !== run) return;                 // files changed meanwhile
+      analysis = a;
+      setMsg("");
       renderFigures(analysis);
     } catch (e) {
+      if (mine !== run) return;
       setMsg(e instanceof BS.ReportError ? e.message : `Could not read the files: ${e.message}`, "err");
       console.error(e);
     }

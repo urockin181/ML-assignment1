@@ -1,7 +1,8 @@
 /* Audi EHD – Täglicher Betriebsstatus: report engine (browser).
  *
  * Same rules as betriebsstatus_report.py; keep both in step when a rule
- * changes. Needs JSZip and SheetJS (XLSX) as globals.
+ * changes. Needs JSZip as a global; Excel files are read and written by
+ * the small reader/writer below (no other library).
  *
  *   const r = await BS.buildReport({template, qmetrics, tickets, complaints, ksl4});
  *   // r.blob (the .pptx), r.fileName, r.figures, r.notes
@@ -271,17 +272,154 @@ function cellDateTime(v, date1904, dayFirst) {
   return parseTextDateTime(v, dayFirst);
 }
 
-function readWorkbook(file) {
+// ---- Minimal .xlsx reader (an .xlsx is a ZIP of XML parts) ----
+// Reads cell values only: shared / inline strings, numbers (dates stay Excel
+// serial numbers), booleans, cached formula results. No macros, no external
+// links, nothing is executed.
+const XNS = "*";
+const xByTag = (el, local) => Array.from(el.getElementsByTagNameNS(XNS, local));
+const xKid = (el, local) => Array.from(el.children).find(e => e.localName === local) || null;
+function xParse(text, what) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.getElementsByTagName("parsererror").length) throw new Error(`broken XML in ${what}`);
+  return doc;
+}
+function colIndex(ref) {                    // "AB12" -> 27
+  let n = 0;
+  for (const ch of ref) {
+    const c = ch.charCodeAt(0);
+    if (c < 65 || c > 90) break;
+    n = n * 26 + (c - 64);
+  }
+  return n - 1;
+}
+// Text of a shared/inline string: all <t> except phonetic runs (<rPh>)
+function stringItem(si) {
+  const inPhonetic = t => {
+    for (let e = t.parentElement; e && e !== si; e = e.parentElement) if (e.localName === "rPh") return true;
+    return false;
+  };
+  return xByTag(si, "t").filter(t => !inPhonetic(t)).map(t => t.textContent).join("");
+}
+
+async function readWorkbook(file) {
   try {
-    return XLSX.read(new Uint8Array(file.data), {type: "array", cellDates: false});
+    const zip = await JSZip.loadAsync(file.data);
+    const text = async path => {
+      const f = zip.file(path);
+      return f ? f.async("string") : null;
+    };
+    const wbText = await text("xl/workbook.xml");
+    if (!wbText) throw new Error("no xl/workbook.xml");
+    const wbDoc = xParse(wbText, "workbook");
+    const pr = xByTag(wbDoc, "workbookPr")[0];
+    const date1904 = !!pr && ["1", "true"].includes(pr.getAttribute("date1904"));
+
+    const rels = {};
+    const relText = await text("xl/_rels/workbook.xml.rels");
+    if (relText) for (const r of xByTag(xParse(relText, "workbook rels"), "Relationship")) {
+      const t = r.getAttribute("Target");
+      rels[r.getAttribute("Id")] = t.startsWith("/") ? t.slice(1) : "xl/" + t.replace(/^\.\//, "");
+    }
+    const shared = [];
+    const ssText = await text("xl/sharedStrings.xml");
+    if (ssText) for (const si of xByTag(xParse(ssText, "shared strings"), "si")) shared.push(stringItem(si));
+
+    const sheets = [];
+    for (const sh of xByTag(wbDoc, "sheet")) {
+      const rid = Array.from(sh.attributes).find(a => a.localName === "id" && a.prefix)?.value;
+      const path = rels[rid];
+      const xml = path && await text(path);
+      if (!xml) continue;                                   // chart sheet etc.
+      sheets.push({name: sh.getAttribute("name"), rows: sheetRowsFrom(xParse(xml, path), shared)});
+    }
+    return {date1904, sheets};
   } catch (e) {
-    throw new ReportError(`${file.name} could not be read as an Excel file (${e.message}).`);
+    throw new ReportError(`${file.name} could not be read as an Excel (.xlsx) file (${e.message}).`);
   }
 }
-function sheetRows(ws) {
-  return XLSX.utils.sheet_to_json(ws, {header: 1, raw: true, defval: null, blankrows: true});
+
+// Rows as arrays, row 1 = index 0; empty cells are null
+function sheetRowsFrom(doc, shared) {
+  const rows = [];
+  let nextRow = 0;
+  for (const row of xByTag(doc, "row")) {
+    const rAttr = row.getAttribute("r");
+    const ri = rAttr ? +rAttr - 1 : nextRow;
+    nextRow = ri + 1;
+    const cells = [];
+    let nextCol = 0;
+    for (const c of Array.from(row.children).filter(e => e.localName === "c")) {
+      const ref = c.getAttribute("r");
+      const ci = ref ? colIndex(ref) : nextCol;
+      nextCol = ci + 1;
+      const t = c.getAttribute("t") || "n";
+      const v = xKid(c, "v");
+      let val = null;
+      if (t === "inlineStr") { const is = xKid(c, "is"); val = is ? stringItem(is) : ""; }
+      else if (v) {
+        const raw = v.textContent;
+        if (t === "s") val = shared[+raw] ?? "";
+        else if (t === "b") val = raw === "1";
+        else if (t === "str" || t === "e" || t === "d") val = raw;
+        else { const n = Number(raw); val = Number.isFinite(n) ? n : raw; }
+      }
+      cells[ci] = val;
+    }
+    for (let i = 0; i < cells.length; i++) if (cells[i] === undefined) cells[i] = null;
+    rows[ri] = cells;
+  }
+  for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
+  return rows;
 }
-const is1904 = wb => !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
+
+// ---- Minimal .xlsx writer for the chart data behind each chart ----
+const xEsc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+async function chartWorkbook(rows) {
+  const ref = (r, c) => String.fromCharCode(65 + c) + (r + 1);
+  const sheetRows = rows.map((row, r) => `<row r="${r + 1}">` + row.map((v, c) => {
+    if (v == null) return "";
+    if (typeof v === "number") return `<c r="${ref(r, c)}"><v>${v}</v></c>`;
+    return `<c r="${ref(r, c)}" t="inlineStr"><is><t>${xEsc(v)}</t></is></c>`;
+  }).join("") + "</row>").join("");
+  const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const zip = new JSZip();
+  const put = (p, t) => zip.file(p, X + t, {createFolders: false});
+  put("[Content_Types].xml",
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    '</Types>');
+  put("_rels/.rels",
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '</Relationships>');
+  put("xl/workbook.xml",
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  put("xl/_rels/workbook.xml.rels",
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>');
+  put("xl/styles.xml",
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="1"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>' +
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    '</styleSheet>');
+  put("xl/worksheets/sheet1.xml",
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    `<dimension ref="A1:B${rows.length}"/><sheetData>${sheetRows}</sheetData></worksheet>`);
+  return zip.generateAsync({type: "uint8array", compression: "DEFLATE"});
+}
 
 // Position of the first column whose header starts with `wanted`
 function column(header, wanted) {
@@ -296,16 +434,15 @@ function codeMatches(code, [how, text]) {
   throw new Error(`Unknown Call Code rule ${how}`);
 }
 
-function loadTickets(file, rdate, notes) {
-  const wb = readWorkbook(file), d1904 = is1904(wb);
+async function loadTickets(file, rdate, notes) {
+  const wb = await readWorkbook(file), d1904 = wb.date1904;
   const groups = new Set(CFG.OPEN_GROUPS.map(norm));
   const needed = ["open time", "call code"].concat(CFG.FILTER_BY_OPEN_GROUP ? ["open group"] : []);
   const keys = Object.keys(CFG.CALL_CODE_RULES);
   const result = Object.fromEntries(keys.map(k => [k, 0]));
   result.per_sheet = {};
   let used = 0;
-  for (const name of wb.SheetNames) {
-    const raw = sheetRows(wb.Sheets[name]);
+  for (const {name, rows: raw} of wb.sheets) {
     let hr = null;
     for (let i = 0; i < Math.min(25, raw.length); i++) {
       if (needed.every(k => column(raw[i] || [], k) !== null)) { hr = i; break; }
@@ -329,12 +466,11 @@ function loadTickets(file, rdate, notes) {
   return result;
 }
 
-function loadComplaints(file, rdate) {
-  const wb = readWorkbook(file), d1904 = is1904(wb);
+async function loadComplaints(file, rdate) {
+  const wb = await readWorkbook(file), d1904 = wb.date1904;
   const wanted = {"complaint ticket": "ticket", "opened at": "opened",
                   "responsible group": "group", "complaint status": "status"};
-  for (const name of wb.SheetNames) {
-    const raw = sheetRows(wb.Sheets[name]);
+  for (const {rows: raw} of wb.sheets) {
     for (let i = 0; i < Math.min(25, raw.length); i++) {
       const header = (raw[i] || []).map(v => norm(v ?? "nan"));
       if (!Object.keys(wanted).every(k => header.includes(k))) continue;
@@ -574,10 +710,7 @@ async function writeChartData(pkg, chartPath, seriesName, categories, values) {
   const ext = first(doc, "c", "externalData");
   const wbPath = ext && rels[ext.getAttributeNS(NS.r, "id")]?.target;
   if (wbPath) {
-    const ws = XLSX.utils.aoa_to_sheet([[null, seriesName], ...categories.map((c, i) => [c, values[i]])]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-    pkg.putBytes(wbPath, XLSX.write(wb, {type: "array", bookType: "xlsx"}));
+    pkg.putBytes(wbPath, await chartWorkbook([[null, seriesName], ...categories.map((c, i) => [c, values[i]])]));
   }
   return doc;
 }
@@ -950,12 +1083,12 @@ function nowStamp() {
 // Entry points
 // ------------------------------------------------------------------------- //
 // Step 1: read the data (no template needed) – used for the preview
-function analyse({qmetrics, tickets, complaints}) {
+async function analyse({qmetrics, tickets, complaints}) {
   const notes = [];
   const qm = loadQmetrics(qmetrics);
   const d = reportDate(qmetrics, qm.starts, notes);
-  const k = Object.assign({}, qm.figures, loadTickets(tickets, d, notes));
-  k.complaints = complaints ? loadComplaints(complaints, d) : [];
+  const k = Object.assign({}, qm.figures, await loadTickets(tickets, d, notes));
+  k.complaints = complaints ? await loadComplaints(complaints, d) : [];
   if (!complaints) notes.push("No Beschwerde file – the Beschwerden table stays empty.");
   k.sc_volume = k.netto + k.mail + k.chat + k.selfservice;
   return {date: d, figures: k, notes};
@@ -963,7 +1096,7 @@ function analyse({qmetrics, tickets, complaints}) {
 
 // Step 2: build the deck
 async function buildReport({template, qmetrics, tickets, complaints, ksl4}) {
-  const a = analyse({qmetrics, tickets, complaints});
+  const a = await analyse({qmetrics, tickets, complaints});
   const k = a.figures, d = a.date;
   const kv = typeof ksl4 === "number" ? ksl4 : parsePercent(ksl4);
   if (kv == null) throw new ReportError("Please enter KSL 4 as a percentage between 0 and 100, e.g. 98,50");
@@ -990,7 +1123,7 @@ async function buildReport({template, qmetrics, tickets, complaints, ksl4}) {
   return {blob, fileName: outputName(template.name, d), date: d, figures: k, notes: a.notes};
 }
 
-global.BS = {CFG, analyse, buildReport, parsePercent, fmtPct, roundPct,
+global.BS = {CFG, analyse, readWorkbook, buildReport, parsePercent, fmtPct, roundPct,
              fmtDots, weekdayDe, ReportError, kslFill,
              _test: {roundPctText, parseUsInterval, parseTextDateTime, dateFromName}};
 })(typeof window !== "undefined" ? window : globalThis);

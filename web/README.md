@@ -11,4 +11,5 @@ deck. After changing `engine.js` or `app.html`, rebuild the single file:
 
     python web/build.py
 
-Libraries (in `vendor/`): JSZip 3.10.1 (MIT), SheetJS 0.18.5 (Apache 2.0).
+Library (in `vendor/`): JSZip 3.10.1 (MIT). Excel files are read and written by
+the small reader in `engine.js`; no other library is used.
