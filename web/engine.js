@@ -1119,8 +1119,24 @@ async function buildReport({template, qmetrics, tickets, complaints, ksl4}) {
     `Generiert am ${nowStamp()}.`;
   await setNotes(s2, src);
   await setNotes(s3, src);
+  // What the PDF export needs: final texts and the Beschwerden table geometry
+  const joined = sh => sh.runs().map(getRunText).join("");
+  const t40 = s3.shape("Table 40");
+  const rows = tableRows(t40);
+  const pdfInfo = {
+    status: joined(s1.shape("Text Placeholder 17")),
+    dateText: `${weekdayDe(d)}, ${fmtDots(d)}`,
+    footer: [joined(s2.shape("Footer Placeholder 17")), joined(s3.shape("Footer Placeholder 17"))],
+    complaintsTable: {
+      x: t40.left, y: t40.top,
+      cols: kids(kid(tableOf(t40), "a", "tblGrid"), "a", "gridCol").map(c => +c.getAttribute("w")),
+      headerH: +rows[0].getAttribute("h"),
+      rowH: rows.slice(1).map(r => +r.getAttribute("h")),
+    },
+  };
   const blob = await pkg.save();
-  return {blob, fileName: outputName(template.name, d), date: d, figures: k, notes: a.notes};
+  return {blob, fileName: outputName(template.name, d), date: d, figures: k, notes: a.notes,
+          pdfInfo, builtinTemplate: !!template.builtin};
 }
 
 global.BS = {CFG, analyse, readWorkbook, buildReport, parsePercent, fmtPct, roundPct,

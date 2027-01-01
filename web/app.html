@@ -57,6 +57,11 @@
                    width: 160px; }
   label.in input:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
   .pdfnote { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+  .fmt { display: flex; gap: 18px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .fmt .fl { font-weight: 600; }
+  .fmt label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .fmt label.off { color: var(--muted); cursor: not-allowed; }
+  .fmt input { accent-color: var(--blue); }
   .chip { display: inline-block; padding: 8px 12px; border-radius: 6px; font-weight: 600; }
   button.go { font: inherit; font-weight: 600; background: var(--blue); color: #fff; border: 0;
               border-radius: 6px; padding: 10px 18px; cursor: pointer; }
@@ -119,6 +124,11 @@
 
   <section>
     <h2><span class="n">3</span> KSL 4 and download</h2>
+    <div class="fmt" role="radiogroup" aria-label="Download as">
+      <span class="fl">Download as</span>
+      <label><input type="radio" name="fmt" value="pptx" checked> PowerPoint (.pptx)</label>
+      <label id="pdfopt"><input type="radio" name="fmt" value="pdf"> PDF</label>
+    </div>
     <div class="row">
       <label class="in">KSL 4 – Tel. Annahmequote (%)
         <input id="ksl4" inputmode="decimal" placeholder="e.g. 98,50" autocomplete="off">
@@ -127,8 +137,9 @@
       <button class="go" id="go" disabled>Generate &amp; download .pptx</button>
     </div>
     <div class="msg" id="msg"></div>
-    <p class="pdfnote">Need a PDF? Open the downloaded .pptx in PowerPoint and choose
-      <i>File → Export → Create PDF/XPS → Publish</i>; the PDF then looks exactly like the deck.</p>
+    <p class="pdfnote" id="pdfnote" hidden>The PDF is made here in the browser from the built-in
+      template and shows the same figures as the deck. For a PDF made by PowerPoint itself, download the
+      .pptx and use <i>File → Export → Create PDF/XPS</i>.</p>
     <details>
       <summary>Rules used</summary>
       <ul id="rules"></ul>
@@ -137,8 +148,14 @@
 </main>
 
 <script id="builtin-template" type="application/octet-stream" data-name="/*__TPLNAME__*/">/*__TEMPLATE__*/</script>
+<script id="pdf-layout" type="application/json">/*__PDFLAYOUT__*/</script>
+<script id="pdf-static" type="application/octet-stream">/*__PDFSTATIC__*/</script>
+<!--__PDFFONTS__-->
 <script>/*__JSZIP__*/</script>
+<script>/*__PDFLIB__*/</script>
+<script>/*__FONTKIT__*/</script>
 <script>/*__ENGINE__*/</script>
+<script>/*__PDFJS__*/</script>
 <script>
 (function () {
 "use strict";
@@ -319,6 +336,7 @@ function updateKsl4() {
   if (!files.tickets) missing.push("IM Raw Data Report");
   if (!files.template) missing.push("template");
   if (v == null) missing.push("KSL 4");
+  updateFormat();
   const go = $("go");
   go.disabled = !!missing.length || !analysis;
   go.title = missing.length ? `Missing: ${missing.join(", ")}` : "";
@@ -329,16 +347,55 @@ $("ksl4").addEventListener("keydown", ev => { if (ev.key === "Enter" && !$("go")
 $("go").addEventListener("click", async () => {
   const go = $("go");
   go.disabled = true;
-  setMsg("Building the deck …");
+  const asPdf = fmt() === "pdf";
+  setMsg(asPdf ? "Building the PDF …" : "Building the deck …");
   try {
     const r = await BS.buildReport(Object.assign({ksl4: $("ksl4").value}, files));
-    download(r.blob, r.fileName);
-    setMsg(`Downloaded: ${r.fileName}`, "ok");
+    if (asPdf) {
+      if (!r.builtinTemplate) throw new BS.ReportError(
+        "PDF works with the built-in template only – remove the other template or download the .pptx.");
+      const name = r.fileName.replace(/\.pptx$/i, ".pdf");
+      download(await BSPDF.build(r, pdfAssets()), name);
+      setMsg(`Downloaded: ${name}`, "ok");
+    } else {
+      download(r.blob, r.fileName);
+      setMsg(`Downloaded: ${r.fileName}`, "ok");
+    }
   } catch (e) {
     setMsg(e instanceof BS.ReportError ? e.message : `Something went wrong: ${e.message}`, "err");
     console.error(e);
   } finally { updateKsl4(); }
 });
+
+// ---------- PDF ----------
+const fmt = () => document.querySelector('input[name="fmt"]:checked').value;
+function b64bytes(id) {
+  const bin = atob(document.getElementById(id).textContent.trim());
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+let assetsCache = null;
+function pdfAssets() {
+  if (!assetsCache) {
+    const fonts = {};
+    for (const el of document.querySelectorAll("script[data-font]")) fonts[el.dataset.font] = b64bytes(el.id);
+    assetsCache = {layout: JSON.parse(document.getElementById("pdf-layout").textContent),
+                   staticPdf: b64bytes("pdf-static"), fonts};
+  }
+  return assetsCache;
+}
+function updateFormat() {
+  const builtin = !!(files.template && files.template.builtin);
+  const pdfRadio = document.querySelector('input[name="fmt"][value="pdf"]');
+  pdfRadio.disabled = !builtin;
+  $("pdfopt").classList.toggle("off", !builtin);
+  $("pdfopt").title = builtin ? "" : "PDF works with the built-in template only";
+  if (!builtin && pdfRadio.checked) document.querySelector('input[name="fmt"][value="pptx"]').checked = true;
+  $("pdfnote").hidden = fmt() !== "pdf";
+  $("go").textContent = fmt() === "pdf" ? "Generate & download .pdf" : "Generate & download .pptx";
+}
+for (const r of document.querySelectorAll('input[name="fmt"]')) r.addEventListener("change", updateFormat);
 
 function download(blob, name) {
   const url = URL.createObjectURL(blob);

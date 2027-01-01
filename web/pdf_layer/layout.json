@@ -1,0 +1,426 @@
+{
+ "page_size": [
+  960,
+  540
+ ],
+ "status": {
+  "x": 95.443,
+  "y": 101.934,
+  "cx": 205.396,
+  "font": "Ubuntu-Bold",
+  "size": 20.0,
+  "color": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ "s2": {
+  "date": {
+   "x": 132.803,
+   "y": 453.345,
+   "cx": 130.535,
+   "font": "Ubuntu-Italic",
+   "size": 12.0,
+   "color": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "footer": {
+   "x": 43.37,
+   "y": 8.306,
+   "cx": 113.078,
+   "font": "Ubuntu-Regular",
+   "size": 8.0,
+   "color": [
+    0.651,
+    0.651,
+    0.651
+   ]
+  },
+  "charts": [
+   {
+    "bars": [
+     {
+      "x": 53.433,
+      "w": 40.139,
+      "y0": 172.828,
+      "color": "D9DADD",
+      "label_dy": 4.327,
+      "label_cx_off": -0.008,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     },
+     {
+      "x": 115.625,
+      "w": 40.139,
+      "y0": 172.828,
+      "color": "0058AB",
+      "label_dy": 4.302,
+      "label_cx_off": 0.006,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 73.79
+   },
+   {
+    "bars": [
+     {
+      "x": 252.142,
+      "w": 80.277,
+      "y0": 172.828,
+      "color": "0058AB",
+      "label_dy": 4.306,
+      "label_cx_off": 0.029,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 74.026
+   },
+   {
+    "bars": [
+     {
+      "x": 439.824,
+      "w": 80.277,
+      "y0": 172.828,
+      "color": "0058AB",
+      "label_dy": 4.305,
+      "label_cx_off": 0.016,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 73.868
+   },
+   {
+    "bars": [
+     {
+      "x": 627.506,
+      "w": 80.277,
+      "y0": 172.828,
+      "color": "0058AB",
+      "label_dy": 4.304,
+      "label_cx_off": 0.032,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 73.864
+   },
+   {
+    "bars": [
+     {
+      "x": 815.159,
+      "w": 80.277,
+      "y0": 172.743,
+      "color": "0058AB",
+      "label_dy": 4.304,
+      "label_cx_off": -0.005,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 73.445
+   }
+  ]
+ },
+ "s3": {
+  "date": {
+   "x": 132.548,
+   "y": 453.345,
+   "cx": 130.408,
+   "font": "Ubuntu-Italic",
+   "size": 12.0,
+   "color": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "footer": {
+   "x": 43.37,
+   "y": 8.306,
+   "cx": 113.078,
+   "font": "Ubuntu-Regular",
+   "size": 8.0,
+   "color": [
+    0.651,
+    0.651,
+    0.651
+   ]
+  },
+  "charts": [
+   {
+    "bars": [
+     {
+      "x": 36.51,
+      "w": 39.345,
+      "y0": 213.194,
+      "color": "D9DADD",
+      "label_dy": 4.312,
+      "label_cx_off": -0.006,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     },
+     {
+      "x": 93.515,
+      "w": 39.345,
+      "y0": 213.194,
+      "color": "0058AB",
+      "label_dy": 4.286,
+      "label_cx_off": 0.01,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 76.598
+   },
+   {
+    "bars": [
+     {
+      "x": 178.951,
+      "w": 73.559,
+      "y0": 213.194,
+      "color": "0058AB",
+      "label_dy": 4.291,
+      "label_cx_off": -0.001,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 76.741
+   },
+   {
+    "bars": [
+     {
+      "x": 309.969,
+      "w": 73.559,
+      "y0": 213.194,
+      "color": "0058AB",
+      "label_dy": 4.29,
+      "label_cx_off": -0.005,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 76.665
+   },
+   {
+    "bars": [
+     {
+      "x": 438.463,
+      "w": 78.661,
+      "y0": 213.194,
+      "color": "0058AB",
+      "label_dy": 4.288,
+      "label_cx_off": 0.022,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 76.721
+   },
+   {
+    "bars": [
+     {
+      "x": 569.509,
+      "w": 78.661,
+      "y0": 213.194,
+      "color": "0058AB",
+      "label_dy": 4.318,
+      "label_cx_off": 0.018,
+      "label": {
+       "font": "Ubuntu-Regular",
+       "size": 8.0,
+       "color": [
+        0.0706,
+        0.102,
+        0.2196
+       ]
+      }
+     }
+    ],
+    "plot_h": 76.541
+   }
+  ],
+  "ksl_cells": [
+   {
+    "key": "ksl2",
+    "x": 19.191,
+    "y": 354.983,
+    "w": 327.6,
+    "h": 25.908,
+    "text": {
+     "x": 157.209,
+     "y": 362.75,
+     "cx": 182.947,
+     "font": "Ubuntu-Bold",
+     "size": 14.0,
+     "color": [
+      0.0706,
+      0.102,
+      0.2196
+     ]
+    },
+    "dy_center": -5.187
+   },
+   {
+    "key": "ksl4",
+    "x": 346.791,
+    "y": 354.983,
+    "w": 327.6,
+    "h": 25.908,
+    "text": {
+     "x": 484.809,
+     "y": 362.75,
+     "cx": 510.547,
+     "font": "Ubuntu-Bold",
+     "size": 14.0,
+     "color": [
+      0.0706,
+      0.102,
+      0.2196
+     ]
+    },
+    "dy_center": -5.187
+   }
+  ],
+  "complaints": {
+   "font": "Ubuntu-Regular",
+   "size": 9.0,
+   "color": [
+    0.0706,
+    0.102,
+    0.2196
+   ],
+   "dy_center": -3.328,
+   "dx": 5.02,
+   "mar_r": 5.04,
+   "border_w": 0.5,
+   "border": "D7E2EB",
+   "fill": "FFFFFF"
+  }
+ },
+ "gauges": [
+  {
+   "key": "ksl2",
+   "cx": 250.767,
+   "cy": 352.106,
+   "r": 64.928,
+   "hole": 0.5,
+   "value": {
+    "x": 228.728,
+    "y": 361.729,
+    "cx": 250.702,
+    "font": "Ubuntu-Bold",
+    "size": 12.0,
+    "color": [
+     0.0,
+     0.3451,
+     0.6706
+    ]
+   }
+  },
+  {
+   "key": "ksl4",
+   "cx": 709.158,
+   "cy": 352.106,
+   "r": 64.928,
+   "hole": 0.5,
+   "value": {
+    "x": 687.118,
+    "y": 361.729,
+    "cx": 709.092,
+    "font": "Ubuntu-Bold",
+    "size": 12.0,
+    "color": [
+     0.0,
+     0.3451,
+     0.6706
+    ]
+   }
+  }
+ ],
+ "template": "Audi EHD Betriebsstatus TTMMJJJJ - Capgemini.pptx"
+}

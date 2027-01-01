@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Inline the template, JSZip and the engine into one HTML file.
+"""Inline the template, the PDF layer, the libraries and the engine into one
+HTML file.
 
     python web/build.py      ->  betriebsstatus_generator.html (repo root)
 
@@ -20,7 +21,10 @@ web = Path(__file__).resolve().parent
 html = (web / "app.html").read_text(encoding="utf-8")
 parts = {
     "/*__JSZIP__*/": web / "vendor" / "jszip.min.js",
+    "/*__PDFLIB__*/": web / "vendor" / "pdf-lib.min.js",
+    "/*__FONTKIT__*/": web / "vendor" / "fontkit.umd.min.js",
     "/*__ENGINE__*/": web / "engine.js",
+    "/*__PDFJS__*/": web / "pdf.js",
 }
 # The PowerPoint template is built in: the one in the repo root whose name
 # contains "Betriebsstatus" and "JJJJ" (same rule as the Python script).
@@ -33,6 +37,34 @@ tpl = templates[0]
 html = html.replace("/*__TPLNAME__*/", tpl.name.replace("&", "&amp;").replace('"', "&quot;"))
 html = html.replace("/*__TEMPLATE__*/", base64.b64encode(tpl.read_bytes()).decode())
 print(f"Template: {tpl.name}")
+
+# PDF export: static pages + measured layout (made by pdf_layer.py) + fonts
+import json  # noqa: E402
+layer = web / "pdf_layer"
+layout = json.loads((layer / "layout.json").read_text(encoding="utf-8"))
+if layout.get("template") != tpl.name:
+    raise SystemExit(f"pdf_layer was made for '{layout.get('template')}', not '{tpl.name}': "
+                     "run web/pdf_layer.py first")
+html = html.replace("/*__PDFLAYOUT__*/", json.dumps(layout, separators=(",", ":")).replace("</", "<\\/"))
+html = html.replace("/*__PDFSTATIC__*/", base64.b64encode((layer / "static.pdf").read_bytes()).decode())
+
+
+def used_fonts(o):
+    if isinstance(o, dict):
+        if "font" in o:
+            yield o["font"]
+        for v in o.values():
+            yield from used_fonts(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from used_fonts(v)
+
+
+font_tags = "\n".join(
+    f'<script id="font-{name}" data-font="{name}" type="application/octet-stream">'
+    f'{base64.b64encode((web / "fonts" / (name + ".ttf")).read_bytes()).decode()}</script>'
+    for name in sorted(set(used_fonts(layout))))
+html = html.replace("<!--__PDFFONTS__-->", font_tags)
 
 for marker, path in parts.items():
     code = path.read_text(encoding="utf-8").replace("</script", "<\\/script")
