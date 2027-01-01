@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weekly service review builder</title>
+<meta name="claude:search" content="A browser tool that builds a weekly service review PowerPoint deck. You drop in last week's deck, the weekly queue export and the CSAT survey export, plus an optional picture, and it fills the KSL table, the offered-calls chart and the customer satisfaction chart, then downloads the new .pptx. Plain ruled layout with file slots and a results table; a report generator or deck builder.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#221f1c);--ink:light-dark(#111,#eeebe6);
+  --mute:light-dark(#5b5650,#a9a39b);--rule:light-dark(#cfcac2,#3a3531);--acc:light-dark(#c8371e,#ff6a4d);
+  --ok:light-dark(#0a7d3b,#4fd186);--warn:light-dark(#9a6a00,#ffc24a);--bad:light-dark(#c8371e,#ff6a4d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:32px 20px 56px}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:700}
+h2{font-size:20px;margin:0 0 12px}
+.lede{max-width:68ch;color:var(--mute);margin:0 0 28px}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--panel);padding:22px;border-top:4px solid var(--ink)}
+.slot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:14px 0;border-bottom:1px solid var(--rule)}
+.slot:first-of-type{padding-top:0}
+.slot b{font-weight:700}
+.slot small{grid-column:1/-1;color:var(--mute);font-size:14px}
+.slot .name{grid-column:1/-1;font-size:14px;overflow-wrap:anywhere}
+.slot .name.set{color:var(--ok)}
+.slot.drag{background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.pick{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:1.5px solid var(--ink);font-family:inherit;font-size:15px;font-weight:500;line-height:1;cursor:pointer;background:transparent;color:var(--ink)}
+.pick input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.pick:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+button{font-family:inherit;font-size:16px;font-weight:700;line-height:1;min-height:48px;padding:0 22px;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#build{background:var(--acc);color:#fff;margin-top:18px;width:100%}
+#build:disabled{opacity:.45;cursor:not-allowed}
+#save{background:var(--ink);color:var(--panel)}
+.req{color:var(--acc)}
+#status{margin:12px 0 0;font-size:15px;color:var(--mute);min-height:1.5em}
+#status.err{color:var(--bad)}
+.head{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between;margin-bottom:16px}
+.cw{font-size:44px;line-height:1;font-weight:700}
+.cw span{color:var(--acc)}
+.range{color:var(--mute)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;border-bottom:1px solid var(--rule);text-align:end;white-space:nowrap}
+th{font-size:13px;font-weight:500;color:var(--mute);border-bottom:2px solid var(--ink)}
+th:first-child,td:first-child{text-align:start}
+tfoot td{font-weight:700;border-top:2px solid var(--ink);border-bottom:0}
+.g{color:var(--ok);font-weight:700}.o{color:var(--warn);font-weight:700}.r{color:var(--bad);font-weight:700}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+.figs div{border-top:1px solid var(--rule);padding-top:8px}
+.figs b{display:block;font-size:30px;line-height:1.1}
+.figs small{color:var(--mute);font-size:14px}
+ul.notes{margin:14px 0 0;padding-left:20px;color:var(--mute);font-size:15px}
+ul.notes li.w{color:var(--warn)}
+.empty{color:var(--mute);padding:28px 0}
+.foot{margin-top:18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.foot code{font-size:14px;overflow-wrap:anywhere}
+.legend{font-size:14px;color:var(--mute);margin:10px 0 0}
+@media(max-width:600px){table{font-size:13px}.scroll .name{position:sticky;inset-inline-start:0;background:var(--panel)}.cw{font-size:36px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Weekly service review builder</h1>
+  <p class="lede">Drop in last week's deck and this week's exports. The KSL table, offered calls chart, CSAT chart and title slide are filled in, and you download the new deck. Your files stay in this browser and are not uploaded anywhere.</p>
+
+  <div class="grid">
+    <section aria-labelledby="in-h">
+      <h2 id="in-h">Files</h2>
+      <div class="slot" data-key="template">
+        <b>Template deck <span class="req">*</span></b>
+        <label class="pick">Choose<input id="f-template" type="file" accept=".pptx"></label>
+        <small>Last week's finished deck (.pptx)</small>
+        <span class="name" id="n-template">No file chosen</span>
+      </div>
+      <div class="slot" data-key="queue">
+        <b>Queue export <span class="req">*</span></b>
+        <label class="pick">Choose<input id="f-queue" type="file" accept=".csv,.xlsx"></label>
+        <small>WeeklyQ (.csv or .xlsx): Interval Start, Offer, Answer %, Service Level %</small>
+        <span class="name" id="n-queue">No file chosen</span>
+      </div>
+      <div class="slot" data-key="survey">
+        <b>CSAT survey export <span class="req">*</span></b>
+        <label class="pick">Choose<input id="f-survey" type="file" accept=".xlsx"></label>
+        <small>Survey Result Rate details (.xlsx): Survey Time, Target Reached</small>
+        <span class="name" id="n-survey">No file chosen</span>
+      </div>
+      <div class="slot" data-key="image">
+        <b>Re-Scope picture</b>
+        <label class="pick">Choose<input id="f-image" type="file" accept=".png,.jpg,.jpeg,.gif"></label>
+        <small>Optional (.png or .jpg). Without it the slide keeps its picture.</small>
+        <span class="name" id="n-image">No file chosen</span>
+      </div>
+      <button id="build" type="button" disabled>Build deck</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="out-h">
+      <h2 id="out-h">Output</h2>
+      <div id="result"><p class="empty">The week's figures appear here once the deck is built.</p></div>
+    </section>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+{
+// ------------------------------------------------------------------ settings
+// (label, name, expected value text, data column, target, orange minimum)
+const KSL_ROWS = [
+  ["KSL 2", "Telefonische Erreichbarkeit", "90% / 60s", "Service Level %", 0.90, 0.85],
+  ["KSL 4", "Telefonische Annahmequote", "95%", "Answer %", 0.95, 0.90],
+];
+const SURVEY_TIME = /^Survey Time/i, SURVEY_RESULT = "Target Reached";
+const KPI = {g: "00B050", o: "FFC000", r: "FF0000"};
+const OUT_NAME = cw => `Audi_EHD_Weekly_Service_Review_CW${String(cw).padStart(2, "0")}.pptx`;
+
+// CSAT chart used when the CSAT slide still has a picture (theme accent 2 = negative, accent 1 = positive)
+const CSAT_CHART = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:date1904 val="0"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx/><c:spPr><a:solidFill><a:schemeClr val="accent2"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr><c:invertIfNegative val="0"/><c:cat/><c:val/></c:ser><c:ser><c:idx val="1"/><c:order val="1"/><c:tx/><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr><c:invertIfNegative val="0"/><c:cat/><c:val/></c:ser><c:dLbls><c:numFmt formatCode="0" sourceLinked="0"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000" b="1"><a:solidFill><a:srgbClr val="404040"/></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr><c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/><c:showLeaderLines val="1"/></c:dLbls><c:gapWidth val="180"/><c:overlap val="-35"/><c:axId val="1001"/><c:axId val="1002"/></c:barChart><c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:solidFill><a:srgbClr val="595959"/></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr><c:crossAx val="1002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="1002"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="none"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="1001"/><c:crosses val="autoZero"/></c:valAx></c:plotArea><c:legend><c:legendPos val="t"/><c:overlay val="0"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:solidFill><a:srgbClr val="595959"/></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr><c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>`;
+
+// ------------------------------------------------------------------ XML helpers
+const NS = {
+  a: "http://schemas.openxmlformats.org/drawingml/2006/main",
+  p: "http://schemas.openxmlformats.org/presentationml/2006/main",
+  r: "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+  c: "http://schemas.openxmlformats.org/drawingml/2006/chart",
+  pr: "http://schemas.openxmlformats.org/package/2006/relationships",
+  ct: "http://schemas.openxmlformats.org/package/2006/content-types",
+  s: "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+  a16: "http://schemas.microsoft.com/office/drawing/2014/main",
+};
+const REL = {
+  chart: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
+  image: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+  pkg: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+};
+const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const parseXml = t => {
+  const d = new DOMParser().parseFromString(t, "application/xml");
+  if (d.getElementsByTagName("parsererror").length) throw new Error("A part of the file could not be read as XML.");
+  return d;
+};
+const serXml = d => { const s = new XMLSerializer().serializeToString(d); return s.startsWith("<?xml") ? s : XML_DECL + s; };
+const kids = (el, ns, n) => el ? [...el.children].filter(e => e.namespaceURI === NS[ns] && e.localName === n) : [];
+const kid = (el, ns, n) => kids(el, ns, n)[0] || null;
+const all = (el, ns, n) => [...el.getElementsByTagNameNS(NS[ns], n)];
+const mk = (doc, ns, n, attrs = {}) => {
+  const e = doc.createElementNS(NS[ns], ns === "pr" || ns === "ct" ? n : `${ns}:${n}`);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+};
+const up = (el, ns, n) => { while (el && !(el.namespaceURI === NS[ns] && el.localName === n)) el = el.parentNode; return el; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+// runs and paragraphs
+const runs = p => kids(p, "a", "r");
+const getT = r => kid(r, "a", "t")?.textContent ?? "";
+const setT = (r, t) => { let e = kid(r, "a", "t"); if (!e) { e = mk(r.ownerDocument, "a", "t"); r.appendChild(e); } e.textContent = t; };
+const paraText = p => all(p, "a", "t").map(t => t.textContent).join("");
+function setColor(r, hex) {
+  const doc = r.ownerDocument;
+  let rPr = kid(r, "a", "rPr");
+  if (!rPr) { rPr = mk(doc, "a", "rPr", {lang: "en-US"}); r.insertBefore(rPr, r.firstChild); }
+  for (const n of ["solidFill", "noFill", "gradFill", "pattFill"]) kids(rPr, "a", n).forEach(e => e.remove());
+  const fill = mk(doc, "a", "solidFill"); fill.appendChild(mk(doc, "a", "srgbClr", {val: hex}));
+  const ln = kid(rPr, "a", "ln");
+  rPr.insertBefore(fill, ln ? ln.nextSibling : rPr.firstChild);
+}
+
+// Replace the week number after "CW" ("CW50", "CW 50", "CW xx", or split over runs)
+function setCW(root, cw) {
+  const num = String(cw);
+  for (const p of all(root, "a", "p")) {
+    const rs = runs(p);
+    for (let i = 0; i < rs.length; i++) {
+      const t = getT(rs[i]);
+      if (/CW ?(\d{1,2}|xx)\b/.test(t)) { setT(rs[i], t.replace(/(CW ?)(\d{1,2}|xx)\b/g, (m, a) => a + num)); continue; }
+      if (!/CW ?$/.test(t) || !rs[i + 1]) continue;
+      const m = getT(rs[i + 1]).match(/^(\d{1,2}|xx)([\s\S]*)$/);
+      if (!m) continue;
+      setT(rs[i + 1], num + m[2]);
+      if (m[2]) continue;
+      for (let j = i + 2; j < rs.length; j++) {
+        const tj = getT(rs[j]);
+        if (/^\d{1,2}$/.test(tj)) rs[j].remove();
+        else { if (/^\d{1,2}\s/.test(tj)) setT(rs[j], tj.replace(/^\d{1,2}/, "")); break; }
+      }
+    }
+  }
+}
+
+// "Overall Sample size: 95" -> set the part after the colon
+function setAfterLabel(p, value) {
+  const rs = runs(p);
+  const li = rs.findIndex(r => getT(r).includes(":"));
+  if (li < 0) return;
+  const label = rs[li];
+  setT(label, getT(label).split(":")[0] + ": ");
+  const rest = rs.slice(li + 1);
+  let vr;
+  if (rest.length) { vr = rest[0]; rest.slice(1).forEach(r => r.remove()); }
+  else { vr = label.cloneNode(true); label.after(vr); setColor(vr, "FF0000"); }
+  setT(vr, String(value));
+}
+
+// table cell text, keeping the first run's formatting
+function setCell(tc, text, hex) {
+  const body = kid(tc, "a", "txBody");
+  const ps = kids(body, "a", "p");
+  ps.slice(1).forEach(p => p.remove());
+  const p = ps[0];
+  const rs = runs(p);
+  let r = rs[0];
+  rs.slice(1).forEach(x => x.remove());
+  if (!r) {
+    r = mk(p.ownerDocument, "a", "r");
+    const end = kid(p, "a", "endParaRPr");
+    const rPr = mk(p.ownerDocument, "a", "rPr", {lang: "en-US"});
+    if (end) for (const at of end.attributes) rPr.setAttribute(at.name, at.value);
+    r.appendChild(rPr);
+    p.insertBefore(r, end);
+  }
+  setT(r, text);
+  if (hex) setColor(r, hex);
+}
+
+// ------------------------------------------------------------------ package
+class Pkg {
+  constructor(zip) { this.zip = zip; this.docs = {}; }
+  has(path) { return !!this.zip.file(path); }
+  async xml(path) {
+    if (!this.docs[path]) { const f = this.zip.file(path); if (!f) return null; this.docs[path] = parseXml(await f.async("string")); }
+    return this.docs[path];
+  }
+  put(path, text) { this.docs[path] = parseXml(text); }
+  flush() { for (const p in this.docs) this.zip.file(p, serXml(this.docs[p])); }
+  relsPath(part) { const i = part.lastIndexOf("/"); return `${part.slice(0, i)}/_rels/${part.slice(i + 1)}.rels`; }
+  async rels(part) {
+    const rp = this.relsPath(part);
+    let d = await this.xml(rp);
+    if (!d) { this.put(rp, `${XML_DECL}<Relationships xmlns="${NS.pr}"/>`); d = this.docs[rp]; }
+    return d;
+  }
+  async target(part, rid) {
+    const d = await this.rels(part);
+    const r = [...d.documentElement.children].find(e => e.getAttribute("Id") === rid);
+    return r ? resolvePath(part, r.getAttribute("Target")) : null;
+  }
+  async addRel(part, type, target) {
+    const d = await this.rels(part);
+    const used = [...d.documentElement.children].map(e => e.getAttribute("Id"));
+    let n = used.length + 1; while (used.includes("rId" + n)) n++;
+    d.documentElement.appendChild(mk(d, "pr", "Relationship", {Id: "rId" + n, Type: type, Target: target}));
+    return "rId" + n;
+  }
+  freeName(prefix, ext) { let n = 1; while (this.has(prefix + n + ext)) n++; return prefix + n + ext; }
+  async addDefault(ext, type) {
+    const d = await this.xml("[Content_Types].xml");
+    if (![...d.documentElement.children].some(e => e.localName === "Default" && e.getAttribute("Extension").toLowerCase() === ext))
+      d.documentElement.insertBefore(mk(d, "ct", "Default", {Extension: ext, ContentType: type}), d.documentElement.firstChild);
+  }
+  async addOverride(part, type) {
+    const d = await this.xml("[Content_Types].xml");
+    d.documentElement.appendChild(mk(d, "ct", "Override", {PartName: "/" + part, ContentType: type}));
+  }
+}
+function resolvePath(base, target) {
+  if (target.startsWith("/")) return target.slice(1);
+  const out = base.split("/").slice(0, -1);
+  for (const seg of target.split("/")) { if (seg === "..") out.pop(); else if (seg !== ".") out.push(seg); }
+  return out.join("/");
+}
+
+// minimal .xlsx for a chart's embedded data
+async function buildXlsx(rows) {
+  const z = new JSZip();
+  const col = i => String.fromCharCode(65 + i);
+  const cell = (v, ref) => typeof v === "number"
+    ? `<c r="${ref}"><v>${v}</v></c>`
+    : `<c r="${ref}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`;
+  const sheet = rows.map((row, i) => `<row r="${i + 1}">${row.map((v, j) => v === "" ? "" : cell(v, col(j) + (i + 1))).join("")}</row>`).join("");
+  z.file("[Content_Types].xml", `${XML_DECL}<Types xmlns="${NS.ct}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`);
+  z.file("_rels/.rels", `${XML_DECL}<Relationships xmlns="${NS.pr}"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  z.file("xl/workbook.xml", `${XML_DECL}<workbook xmlns="${NS.s}" xmlns:r="${NS.r}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`);
+  z.file("xl/_rels/workbook.xml.rels", `${XML_DECL}<Relationships xmlns="${NS.pr}"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`);
+  z.file("xl/worksheets/sheet1.xml", `${XML_DECL}<worksheet xmlns="${NS.s}"><sheetData>${sheet}</sheetData></worksheet>`);
+  return z.generateAsync({type: "uint8array", compression: "DEFLATE"});
+}
+
+// Replace a chart's categories and series values (keeps its formatting)
+async function setChartData(pkg, chartPath, cats, series) {
+  const doc = await pkg.xml(chartPath);
+  let sers = all(doc, "c", "ser");
+  if (!sers.length) throw new Error(`The chart ${chartPath} has no data series.`);
+  while (sers.length < series.length) { const c = sers.at(-1).cloneNode(true); sers.at(-1).after(c); sers = all(doc, "c", "ser"); }
+  while (sers.length > series.length) { sers.pop().remove(); }
+  const n = cats.length, L = i => String.fromCharCode(66 + i);
+  const cache = (tag, values, fmt) => {
+    const c = mk(doc, "c", tag);
+    if (fmt !== undefined) { const f = mk(doc, "c", "formatCode"); f.textContent = fmt; c.appendChild(f); }
+    c.appendChild(mk(doc, "c", "ptCount", {val: values.length}));
+    values.forEach((v, i) => { const pt = mk(doc, "c", "pt", {idx: i}); const ve = mk(doc, "c", "v"); ve.textContent = String(v); pt.appendChild(ve); c.appendChild(pt); });
+    return c;
+  };
+  const ref = (tag, formula, cacheEl) => { const r = mk(doc, "c", tag); const f = mk(doc, "c", "f"); f.textContent = formula; r.append(f, cacheEl); return r; };
+  sers.forEach((s, i) => {
+    const {name, values} = series[i];
+    kids(s, "c", "idx").forEach(e => e.setAttribute("val", i));
+    kids(s, "c", "order").forEach(e => e.setAttribute("val", i));
+    const tx = kid(s, "c", "tx"), cat = kid(s, "c", "cat"), val = kid(s, "c", "val");
+    if (tx) { tx.replaceChildren(ref("strRef", `Sheet1!$${L(i)}$1`, cache("strCache", [name]))); }
+    if (cat) { cat.replaceChildren(ref("strRef", `Sheet1!$A$2:$A$${n + 1}`, cache("strCache", cats))); }
+    if (val) {
+      const fmt = all(val, "c", "formatCode")[0]?.textContent ?? "General";
+      val.replaceChildren(ref("numRef", `Sheet1!$${L(i)}$2:$${L(i)}$${n + 1}`, cache("numCache", values, fmt)));
+    }
+  });
+  // embedded workbook, so "Edit Data" in PowerPoint shows the new figures
+  const ext = all(doc, "c", "externalData")[0];
+  const rid = ext?.getAttributeNS(NS.r, "id");
+  if (rid) {
+    const wb = await pkg.target(chartPath, rid);
+    if (wb && /\.xlsx$/i.test(wb)) {
+      const rows = [["", ...series.map(s => s.name)], ...cats.map((c, k) => [c, ...series.map(s => s.values[k])])];
+      pkg.zip.file(wb, await buildXlsx(rows));
+    }
+  }
+}
+
+// ------------------------------------------------------------------ slides
+const shapeBox = el => {
+  const xfrm = kid(el, "p", "xfrm") || kid(kid(el, "p", "spPr"), "a", "xfrm");
+  const off = kid(xfrm, "a", "off"), ext = kid(xfrm, "a", "ext");
+  return off && ext ? {xfrm, off, ext, x: +off.getAttribute("x"), y: +off.getAttribute("y"), w: +ext.getAttribute("cx"), h: +ext.getAttribute("cy")} : null;
+};
+const largest = els => els.map(e => ({e, b: shapeBox(e)})).filter(o => o.b).sort((m, n) => n.b.w * n.b.h - m.b.w * m.b.h)[0] || null;
+const spTree = doc => all(doc, "p", "spTree")[0];
+const chartFrames = doc => all(doc, "c", "chart").map(c => up(c, "p", "graphicFrame")).filter(Boolean);
+const tableFrames = doc => all(doc, "a", "tbl").map(t => up(t, "p", "graphicFrame")).filter(Boolean);
+const pictures = doc => all(spTree(doc), "p", "pic");
+function slideTitle(doc) {
+  for (const sp of all(doc, "p", "sp")) {
+    const ph = all(sp, "p", "ph")[0];
+    if (ph && /^(title|ctrTitle)$/.test(ph.getAttribute("type") || "")) return {sp, text: paraText(sp)};
+  }
+  return {sp: null, text: ""};
+}
+
+async function listSlides(pkg) {
+  const pres = await pkg.xml("ppt/presentation.xml");
+  const out = [];
+  for (const s of all(pres, "p", "sldId")) {
+    const path = await pkg.target("ppt/presentation.xml", s.getAttributeNS(NS.r, "id"));
+    const doc = await pkg.xml(path);
+    out.push({path, doc, title: slideTitle(doc)});
+  }
+  return out;
+}
+const findSlide = (slides, re, not) => slides.find(s => re.test(s.title.text) && !(not && not.test(s.title.text)));
+
+function fillTitleSlide(slide, cw, first, last) {
+  setCW(slide.doc, cw);
+  for (const p of all(slide.doc, "a", "p")) {
+    if (!paraText(p).trim().startsWith("Date")) continue;
+    const rs = runs(p), d1 = dmy(first), d2 = ` to ${dmy(last)}`;
+    if (rs.length >= 3) { setT(rs[0], "Date From "); setT(rs[1], d1); setT(rs[2], d2); rs.slice(3).forEach(r => r.remove()); }
+    else if (rs.length) { setT(rs[0], `Date From ${d1}${d2}`); rs.slice(1).forEach(r => r.remove()); }
+  }
+}
+
+function fillKslTable(slide, daily, cw, notes) {
+  setCW(slide.doc, cw);
+  const frame = largest(tableFrames(slide.doc));
+  if (!frame) throw new Error("The KSL slide has no table.");
+  const tbl = all(frame.e, "a", "tbl")[0];
+  const grid = kid(tbl, "a", "tblGrid");
+  const rows = kids(tbl, "a", "tr");
+  const F = 3, n = daily.length;
+  let cols = kids(grid, "a", "gridCol");
+  const total = cols.slice(F).reduce((s, c) => s + +c.getAttribute("w"), 0);
+  while (cols.length - F < n) {
+    grid.appendChild(cols.at(-1).cloneNode(true));
+    rows.forEach(tr => { const tcs = kids(tr, "a", "tc"); tr.appendChild(tcs.at(-1).cloneNode(true)); });
+    cols = kids(grid, "a", "gridCol");
+  }
+  while (cols.length - F > n) {
+    cols.at(-1).remove();
+    rows.forEach(tr => kids(tr, "a", "tc").at(-1).remove());
+    cols = kids(grid, "a", "gridCol");
+  }
+  cols.slice(F).forEach((c, i) => {
+    c.setAttribute("w", Math.floor(total / n));
+    const id = all(c, "a16", "colId")[0];
+    if (id) id.setAttribute("val", 20000 + F + i);
+  });
+  const cell = (r, c) => kids(rows[r], "a", "tc")[c];
+  daily.forEach((d, j) => setCell(cell(0, F + j), fmtDay(d.day)));
+  kids(rows[1], "a", "tc").slice(F).forEach((tc, j) => {
+    tc.removeAttribute("gridSpan"); tc.removeAttribute("hMerge");
+    if (j === 0) { if (n > 1) tc.setAttribute("gridSpan", n); } else tc.setAttribute("hMerge", "1");
+  });
+  setCell(cell(1, F), monthLabel(daily.map(d => d.day), cw));
+  for (const [label, name, expected, col, target, min] of KSL_ROWS) {
+    const r = rows.findIndex((tr, i) => paraText(kids(tr, "a", "tc")[0]).trim() === label);
+    if (r < 0) { notes.push(["w", `Row "${label}" was not found in the KSL table.`]); continue; }
+    setCell(cell(r, 1), name);
+    setCell(cell(r, 2), expected);
+    daily.forEach((d, j) => setCell(cell(r, F + j), fmtPct(d[col]), KPI[grade(d[col], target, min)] || "000000"));
+  }
+}
+
+async function fillOfferChart(pkg, slide, daily, cw) {
+  setCW(slide.doc, cw);
+  const frame = largest(chartFrames(slide.doc));
+  if (!frame) throw new Error("The Telephony slide has no chart.");
+  const path = await pkg.target(slide.path, all(frame.e, "c", "chart")[0].getAttributeNS(NS.r, "id"));
+  const doc = await pkg.xml(path);
+  const name = all(all(doc, "c", "ser")[0] || doc, "c", "v")[0]?.textContent || "Offered Calls";
+  await setChartData(pkg, path, daily.map(d => fmtDay(d.day)), [{name, values: daily.map(d => d.offer)}]);
+}
+
+async function fillCsatSlide(pkg, slide, csat, cw) {
+  setCW(slide.doc, cw);
+  const cats = csat.map(d => `${dayParts(d.day).d}-${MON[dayParts(d.day).m]}`);
+  const series = [{name: "Negative surveys", values: csat.map(d => d.neg)}, {name: "Positive surveys", values: csat.map(d => d.pos)}];
+  const frame = largest(chartFrames(slide.doc));
+  let chartPath;
+  if (frame) {
+    chartPath = await pkg.target(slide.path, all(frame.e, "c", "chart")[0].getAttributeNS(NS.r, "id"));
+  } else {
+    const pic = largest(pictures(slide.doc));
+    const b = pic ? pic.b : {x: 1809135, y: 1272905, w: 8000792, h: 3501142};
+    chartPath = pkg.freeName("ppt/charts/chart", ".xml");
+    pkg.put(chartPath, CSAT_CHART);
+    await pkg.addOverride(chartPath, "application/vnd.openxmlformats-officedocument.drawingml.chart+xml");
+    await pkg.addDefault("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    const wb = pkg.freeName("ppt/embeddings/Microsoft_Excel_Worksheet", ".xlsx");
+    pkg.zip.file(wb, await buildXlsx([[""]]));
+    const wbRid = await pkg.addRel(chartPath, REL.pkg, "../embeddings/" + wb.split("/").pop());
+    all(pkg.docs[chartPath], "c", "externalData")[0].setAttributeNS(NS.r, "r:id", wbRid);
+    const rid = await pkg.addRel(slide.path, REL.chart, "../charts/" + chartPath.split("/").pop());
+    const ids = all(slide.doc, "p", "cNvPr").map(e => +e.getAttribute("id") || 0);
+    const frag = parseXml(`<p:graphicFrame xmlns:p="${NS.p}" xmlns:a="${NS.a}" xmlns:r="${NS.r}"><p:nvGraphicFramePr><p:cNvPr id="${Math.max(0, ...ids) + 1}" name="CSAT per Day"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${b.x}" y="${b.y}"/><a:ext cx="${b.w}" cy="${b.h}"/></p:xfrm><a:graphic><a:graphicData uri="${NS.c}"><c:chart xmlns:c="${NS.c}" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame>`);
+    const node = slide.doc.importNode(frag.documentElement, true);
+    if (pic) pic.e.replaceWith(node); else spTree(slide.doc).appendChild(node);
+  }
+  await setChartData(pkg, chartPath, cats, series);
+
+  const neg = csat.reduce((s, d) => s + d.neg, 0), pos = csat.reduce((s, d) => s + d.pos, 0);
+  const values = [["overall sample", neg + pos], ["negative surveys", neg], ["positive surveys", pos]];
+  for (const p of all(slide.doc, "a", "p")) {
+    const t = paraText(p).toLowerCase(), head = t.split(":")[0];
+    for (const [key, v] of values) if (t.startsWith(key) || head.includes(key)) setAfterLabel(p, v);
+  }
+  return {neg, pos};
+}
+
+async function placeImage(pkg, slide, file, notes) {
+  const pic = largest(pictures(slide.doc));
+  if (!pic) { notes.push(["w", "The Re-Scope slide has no picture to replace, so the new picture was not placed."]); return; }
+  let ext = file.name.split(".").pop().toLowerCase(); if (ext === "jpeg") ext = "jpg";
+  const mime = {png: "image/png", jpg: "image/jpeg", gif: "image/gif"}[ext];
+  if (!mime) { notes.push(["w", "Use a .png, .jpg or .gif picture for the Re-Scope slide."]); return; }
+  const bmp = await createImageBitmap(file);
+  const iw = bmp.width, ih = bmp.height; bmp.close?.();
+  const media = pkg.freeName("ppt/media/image", "." + ext);
+  pkg.zip.file(media, await file.arrayBuffer());
+  await pkg.addDefault(ext, mime);
+  const rid = await pkg.addRel(slide.path, REL.image, "../media/" + media.split("/").pop());
+  const blipFill = kid(pic.e, "p", "blipFill");
+  kid(blipFill, "a", "blip").setAttributeNS(NS.r, "r:embed", rid);
+  kids(blipFill, "a", "srcRect").forEach(e => e.remove());
+  const s = Math.min(pic.b.w / iw, pic.b.h / ih), w = Math.round(iw * s), h = Math.round(ih * s);
+  pic.b.off.setAttribute("x", Math.round(pic.b.x + (pic.b.w - w) / 2));
+  pic.b.off.setAttribute("y", Math.round(pic.b.y + (pic.b.h - h) / 2));
+  pic.b.ext.setAttribute("cx", w); pic.b.ext.setAttribute("cy", h);
+}
+
+// ------------------------------------------------------------------ data
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const dayNum = (y, m, d) => Date.UTC(y, m - 1, d) / 864e5;   // days since 1970-01-01
+const dayParts = n => { const t = new Date(n * 864e5); return {y: t.getUTCFullYear(), m: t.getUTCMonth(), d: t.getUTCDate(), wd: t.getUTCDay()}; };
+const fmtDay = n => { const p = dayParts(n); return `${WD[p.wd]} ${String(p.d).padStart(2, "0")} ${MON[p.m]}`; };
+const dmy = n => { const p = dayParts(n); return `${p.d}-${p.m + 1}-${p.y}`; };
+const longDay = n => { const p = dayParts(n); return `${WD[p.wd]} ${p.d} ${MON[p.m]} ${p.y}`; };
+function isoWeek(n) {
+  const wd = (dayParts(n).wd + 6) % 7, thu = n - wd + 3;
+  const y = dayParts(thu).y, jan4 = dayNum(y, 1, 4);
+  return 1 + Math.round((thu - (jan4 - (dayParts(jan4).wd + 6) % 7 + 3)) / 7);
+}
+function monthLabel(days, cw) {
+  const ms = [];
+  for (const n of days) { const p = dayParts(n), s = `${MONTH[p.m]} ${p.y}`; if (!ms.includes(s)) ms.push(s); }
+  return `${ms.join(" / ")} – CW ${cw}`;
+}
+// v: Excel serial number or text. Text with "/" is month/day/year when monthFirst, "." is always day.month.year
+function parseDay(v, monthFirst) {
+  if (typeof v === "number" && isFinite(v)) return Math.floor(v) - 25569;
+  const s = String(v ?? "").trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return dayNum(+m[1], +m[2], +m[3]);
+  m = s.match(/^(\d{1,2})([\/.])(\d{1,2})\2(\d{2,4})/);
+  if (m) {
+    const y = m[4].length === 2 ? 2000 + +m[4] : +m[4];
+    const [mo, d] = m[2] === "/" && monthFirst ? [+m[1], +m[3]] : [+m[3], +m[1]];
+    return dayNum(y, mo, d);
+  }
+  if (s && /^\d+(\.\d+)?$/.test(s)) return Math.floor(+s) - 25569;
+  return null;
+}
+const num = v => { if (typeof v === "number") return v; const s = String(v ?? "").trim().replace("%", ""); return s === "" ? null : (isFinite(+s) ? +s : null); };
+const pct = v => { let x = num(v); if (x === null) return null; if (String(v).includes("%") || x > 1.5) x /= 100; return x; };
+const fmtPct = v => v === null || v === undefined || isNaN(v) ? "–" : `${(v * 100).toFixed(1)}%`;
+const grade = (v, t, m) => v === null || isNaN(v) ? "" : v >= t - 1e-9 ? "g" : v >= m - 1e-9 ? "o" : "r";
+
+function parseCsv(text) {
+  const rows = []; let row = [], f = "", q = false;
+  text = text.replace(/^\uFEFF/, "");
+  const firstLine = text.slice(0, text.search(/\r?\n|$/));
+  const delim = !firstLine.includes(",") && firstLine.includes(";") ? ";" : ",";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+    else f += c;
+  }
+  if (f !== "" || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => String(x).trim() !== ""));
+}
+
+async function readXlsx(file) {
+  const z = await JSZip.loadAsync(await file.arrayBuffer());
+  const text = async p => { const f = z.file(p); return f ? parseXml(await f.async("string")) : null; };
+  const wb = await text("xl/workbook.xml");
+  if (!wb) throw new Error(`${file.name} is not an .xlsx workbook.`);
+  const first = all(wb, "s", "sheet")[0];
+  const rels = await text("xl/_rels/workbook.xml.rels");
+  const rel = [...rels.documentElement.children].find(e => e.getAttribute("Id") === first.getAttributeNS(NS.r, "id"));
+  const sheetPath = resolvePath("xl/workbook.xml", rel.getAttribute("Target"));
+  const ssDoc = await text("xl/sharedStrings.xml");
+  const ss = ssDoc ? all(ssDoc, "s", "si").map(si => all(si, "s", "t").map(t => t.textContent).join("")) : [];
+  const sheet = await text(sheetPath);
+  const colIdx = ref => { let n = 0; for (const ch of ref.replace(/\d+/g, "")) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  return all(sheet, "s", "row").map(r => {
+    const out = [];
+    for (const c of kids(r, "s", "c")) {
+      const t = c.getAttribute("t"), v = kid(c, "s", "v")?.textContent;
+      let val;
+      if (t === "s") val = ss[+v] ?? "";
+      else if (t === "inlineStr") val = all(c, "s", "t").map(x => x.textContent).join("");
+      else if (t === "str" || t === "e" || t === "b") val = v ?? "";
+      else val = v === undefined ? "" : +v;
+      out[colIdx(c.getAttribute("r"))] = val;
+    }
+    return Array.from(out, x => x ?? "");
+  });
+}
+
+async function loadQueue(file) {
+  const rows = /\.csv$/i.test(file.name) ? parseCsv(await file.text()) : await readXlsx(file);
+  const h = rows.findIndex(r => r.some(x => String(x).trim() === "Interval Start"));
+  if (h < 0) throw new Error(`No "Interval Start" column found in ${file.name}.`);
+  const head = rows[h].map(x => String(x).trim());
+  const ix = n => { const i = head.indexOf(n); if (i < 0) throw new Error(`No "${n}" column found in ${file.name}.`); return i; };
+  const [iD, iO, iA, iSL, iAP] = ["Interval Start", "Offer", "Answer", "Service Level %", "Answer %"].map(ix);
+  const byDay = new Map();
+  for (const r of rows.slice(h + 1)) {
+    const day = parseDay(r[iD], true);
+    if (day === null) continue;
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push({offer: num(r[iO]) || 0, answer: num(r[iA]) || 0, sl: pct(r[iSL]), ap: pct(r[iAP])});
+  }
+  if (!byDay.size) throw new Error(`No data rows found in ${file.name}.`);
+  return [...byDay.keys()].sort((a, b) => a - b).map(day => {
+    const g = byDay.get(day);
+    const wavg = (k, w) => { const ws = g.reduce((s, x) => s + (x[k] === null ? 0 : x[w]), 0); return ws ? g.reduce((s, x) => s + (x[k] === null ? 0 : x[k] * x[w]), 0) / ws : null; };
+    return {
+      day, offer: g.reduce((s, x) => s + x.offer, 0),
+      "Service Level %": g.length === 1 ? g[0].sl : wavg("sl", "answer"),
+      "Answer %": g.length === 1 ? g[0].ap : wavg("ap", "offer"),
+    };
+  });
+}
+
+async function loadCsat(file, weekStart) {
+  const rows = await readXlsx(file);
+  const h = rows.findIndex(r => r.some(x => String(x).trim() === SURVEY_RESULT));
+  if (h < 0) throw new Error(`No "${SURVEY_RESULT}" column found in ${file.name}.`);
+  const head = rows[h].map(x => String(x).trim());
+  const iT = head.findIndex(x => SURVEY_TIME.test(x)), iR = head.indexOf(SURVEY_RESULT);
+  if (iT < 0) throw new Error(`No "Survey Time" column found in ${file.name}.`);
+  const byDay = new Map();
+  for (const r of rows.slice(h + 1)) {
+    const day = parseDay(r[iT], false), res = String(r[iR] ?? "").trim().toLowerCase();
+    if (day === null || day < weekStart || day >= weekStart + 7 || !["yes", "no"].includes(res)) continue;
+    const o = byDay.get(day) || {day, neg: 0, pos: 0};
+    res === "yes" ? o.pos++ : o.neg++;
+    byDay.set(day, o);
+  }
+  return [...byDay.values()].sort((a, b) => a.day - b.day);
+}
+
+// ------------------------------------------------------------------ build
+async function build(files) {
+  if (typeof JSZip === "undefined") throw new Error("The zip library did not load. Check the internet connection and reload the page.");
+  const notes = [];
+  const daily = await loadQueue(files.queue);
+  const first = daily[0].day, last = daily.at(-1).day;
+  const cw = isoWeek(first);
+  const weekStart = first - (dayParts(first).wd + 6) % 7;
+  if (last >= weekStart + 7) notes.push(["w", "The queue export covers more than one week. The week number and the CSAT counts use the first week only."]);
+  const csat = await loadCsat(files.survey, weekStart);
+  if (!csat.length) notes.push(["w", "No surveys were found for this week."]);
+
+  const pkg = new Pkg(await JSZip.loadAsync(await files.template.arrayBuffer()));
+  if (!pkg.has("ppt/presentation.xml")) throw new Error(`${files.template.name} is not a PowerPoint deck.`);
+  const slides = await listSlides(pkg);
+
+  fillTitleSlide(slides[0], cw, first, last);
+  const cs = findSlide(slides, /Customer Satisfaction|Kundenzufriedenheit/i);
+  if (!cs) throw new Error("The Customer Satisfaction slide was not found.");
+  const totals = await fillCsatSlide(pkg, cs, csat, cw);
+  const ks = findSlide(slides, /KSL Overview/i, /Telephony/i);
+  if (!ks) throw new Error("The KSL Overview slide was not found.");
+  fillKslTable(ks, daily, cw, notes);
+  const ts = findSlide(slides, /Telephony/i);
+  if (!ts) throw new Error("The Telephony slide was not found.");
+  await fillOfferChart(pkg, ts, daily, cw);
+  if (files.image) {
+    const rs = findSlide(slides, /Re-Scope/i);
+    if (rs) await placeImage(pkg, rs, files.image, notes);
+    else notes.push(["w", "The Re-Scope slide was not found, so the picture was not placed."]);
+  } else notes.push(["", "No Re-Scope picture given: that slide keeps its current picture."]);
+  notes.push(["", "The Agenda, Improvement Plan, staffing and back cover slides are kept as they are."]);
+
+  pkg.flush();
+  const blob = await pkg.zip.generateAsync({type: "blob", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation"});
+  return {blob, name: OUT_NAME(cw), cw, first, last, daily, csat, totals, notes};
+}
+
+// ------------------------------------------------------------------ UI
+const $ = id => document.getElementById(id);
+const files = {};
+const keys = ["template", "queue", "survey", "image"];
+const statusEl = $("status"), btn = $("build"), result = $("result");
+const say = (t, err) => { statusEl.textContent = t; statusEl.className = err ? "err" : ""; };
+const ready = () => { btn.disabled = !(files.template && files.queue && files.survey); };
+function setFile(k, f) {
+  files[k] = f || null;
+  const n = $("n-" + k);
+  n.textContent = f ? f.name : "No file chosen";
+  n.classList.toggle("set", !!f);
+  ready();
+}
+for (const k of keys) {
+  $("f-" + k).addEventListener("change", e => setFile(k, e.target.files[0]));
+  const slot = document.querySelector(`.slot[data-key="${k}"]`);
+  slot.addEventListener("dragover", e => { e.preventDefault(); slot.classList.add("drag"); });
+  slot.addEventListener("dragleave", () => slot.classList.remove("drag"));
+  slot.addEventListener("drop", e => { e.preventDefault(); slot.classList.remove("drag"); const f = e.dataTransfer.files[0]; if (f) setFile(k, f); });
+}
+
+let downloads = null;
+try { window.claude?.use?.("downloads").then(d => { downloads = d; }).catch(() => {}); } catch (e) {}
+let built = null;
+
+async function save() {
+  if (!built) return;
+  if (downloads) {
+    try { await downloads.save({filename: built.name, data: built.blob}); say(`Saved ${built.name}.`); }
+    catch (e) { say(e?.code === "declined" ? "Download cancelled." : `The deck could not be saved here (${e?.code || "error"}).`, e?.code !== "declined"); }
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(built.blob); a.download = built.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  say(`Downloaded ${built.name}.`);
+}
+
+function render(o) {
+  const csatBy = new Map(o.csat.map(d => [d.day, d]));
+  const days = [...new Set([...o.daily.map(d => d.day), ...o.csat.map(d => d.day)])].sort((a, b) => a - b);
+  const qBy = new Map(o.daily.map(d => [d.day, d]));
+  const cellK = (d, i) => { if (!d) return "<td>–</td>"; const [, , , col, t, m] = KSL_ROWS[i]; return `<td class="${grade(d[col], t, m)}">${esc(fmtPct(d[col]))}</td>`; };
+  const rowsHtml = days.map(day => {
+    const q = qBy.get(day), c = csatBy.get(day);
+    return `<tr><td class="name">${esc(fmtDay(day))}</td>${cellK(q, 0)}${cellK(q, 1)}<td>${q ? q.offer : "–"}</td><td>${c ? c.neg : 0}</td><td>${c ? c.pos : 0}</td></tr>`;
+  }).join("");
+  const offered = o.daily.reduce((s, d) => s + d.offer, 0);
+  result.innerHTML = `
+    <div class="head"><div class="cw">CW <span>${o.cw}</span></div><div class="range">${esc(longDay(o.first))} – ${esc(longDay(o.last))}</div></div>
+    <div class="figs">
+      <div><b>${o.totals.neg + o.totals.pos}</b><small>surveys in the week</small></div>
+      <div><b>${o.totals.neg}</b><small>negative surveys</small></div>
+      <div><b>${offered}</b><small>offered calls</small></div>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Day</th><th>KSL 2</th><th>KSL 4</th><th>Offered</th><th>Negative</th><th>Positive</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot><tr><td class="name">Week</td><td></td><td></td><td>${offered}</td><td>${o.totals.neg}</td><td>${o.totals.pos}</td></tr></tfoot>
+    </table></div>
+    <p class="legend">KSL 2 = Service Level % (target 90%), KSL 4 = Answer % (target 95%). Green on target, orange just below, red below the minimum.</p>
+    <ul class="notes">${o.notes.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join("")}</ul>
+    <div class="foot"><button id="save" type="button">Download deck</button><code>${esc(o.name)}</code></div>`;
+  $("save").addEventListener("click", save);
+}
+
+btn.addEventListener("click", async () => {
+  btn.disabled = true; say("Building the deck…");
+  try {
+    built = await build(files);
+    render(built);
+    say(`Built ${built.name}. Check the figures, then download it.`);
+  } catch (e) {
+    console.error(e);
+    say(e.message || String(e), true);
+  } finally { ready(); }
+});
+}
+</script>
+</body>
+</html>
