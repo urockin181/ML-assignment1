@@ -22,7 +22,7 @@
           display: inline-grid; place-items: center; font-size: 13px; }
   section { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
             padding: 18px 20px; margin-bottom: 16px; }
-  .slots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
   @media (max-width: 700px) { .slots { grid-template-columns: 1fr; } }
   .slot { border: 1.5px dashed var(--line); border-radius: 8px; padding: 12px 14px;
           cursor: pointer; position: relative; transition: border-color .15s, background .15s; }
@@ -95,14 +95,9 @@
         <div class="h">.png / .jpg – replaces the picture on the Re-Scope slide</div>
         <div class="f"></div>
       </div>
-      <div class="slot" data-slot="template">
-        <input type="file" accept=".pptx">
-        <div class="t">PowerPoint template</div>
-        <div class="h">Built in – drop a .pptx here only to use a different one</div>
-        <div class="f"></div>
-      </div>
     </div>
     <p class="hint">Click a box to choose a file, or drop all files anywhere on the page – each is put in the right box.</p>
+    <p class="hint" id="tpl"></p>
   </section>
 
   <section id="figures" hidden>
@@ -868,7 +863,6 @@ async function setSlot(name, file) {
 // Which box a dropped file belongs in
 async function classify(f) {
   const n = f.name.toLowerCase();
-  if (n.endsWith(".pptx")) return "template";
   if (n.endsWith(".csv")) return "queue";
   if (/\.(png|jpe?g|gif)$/.test(n)) return "image";
   if (/\.xls[xm]$/.test(n)) {
@@ -931,7 +925,7 @@ async function refresh() {
     console.error(e);
   }
   $("go").disabled = !(analysis && files.template);
-  if (!files.template) setMsg("No PowerPoint template: drop a .pptx in the template box.", "err");
+  if (!files.template) setMsg("This copy has no built-in template. Use Weekly_Service_Review_Generator.html.", "err");
 }
 
 function render(a) {
@@ -996,7 +990,8 @@ function download(blob, name) {
 }
 
 $("rules").innerHTML = WSR.RULES.map(r => `<li>${esc(r)}</li>`).join("");
-for (const name of Object.keys(files)) showSlot(name);
+for (const name of ["queue", "survey", "image"]) showSlot(name);
+$("tpl").textContent = BUILTIN ? `PowerPoint template: built in (${BUILTIN.name}) – nothing to upload.` : "";
 refresh();
 })();
 </script>
