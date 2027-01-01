@@ -15,8 +15,9 @@ so their order may change:
     Title slide           "CW nn" in the title and "Date From d-m-yyyy to
                           d-m-yyyy" (first / last day of the queue export).
     Customer Satisfaction Editable column chart, one pair of bars per day:
-                          red = negative surveys (Target Reached = no),
-                          green = positive surveys (Target Reached = yes).
+                          Negative surveys (Target Reached = no) and positive
+                          surveys (Target Reached = yes), in the deck's theme
+                          colours (see CSAT_NEGATIVE / CSAT_POSITIVE).
                           Only surveys whose "Survey Time" falls in the week
                           (Mon-Sun) of the queue export are counted.
                           Text below: CW, overall sample size, number of
@@ -61,7 +62,8 @@ from lxml import etree
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
-from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_TICK_LABEL_POSITION, XL_TICK_MARK
+from pptx.enum.dml import MSO_THEME_COLOR
+from pptx.enum.chart import XL_LEGEND_POSITION, XL_CHART_TYPE, XL_LABEL_POSITION, XL_TICK_LABEL_POSITION, XL_TICK_MARK
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Pt
 
@@ -90,8 +92,10 @@ GREEN = RGBColor(0x00, 0xB0, 0x50)
 ORANGE = RGBColor(0xFF, 0xC0, 0x00)
 RED = RGBColor(0xFF, 0x00, 0x00)
 BLACK = RGBColor(0x00, 0x00, 0x00)
-CSAT_RED = RGBColor(0xFF, 0x00, 0x00)
-CSAT_GREEN = RGBColor(0x4E, 0xA7, 0x2E)
+# CSAT bars use the template's theme colours ("Capgemini Bright 2026"):
+# accent 2 = bright blue #1DB8F2, accent 1 = Capgemini blue #0058AB.
+CSAT_NEGATIVE = MSO_THEME_COLOR.ACCENT_2
+CSAT_POSITIVE = MSO_THEME_COLOR.ACCENT_1
 LABEL_GREY = RGBColor(0x40, 0x40, 0x40)
 AXIS_GREY = RGBColor(0x59, 0x59, 0x59)
 GRID_GREY = RGBColor(0xD9, 0xD9, 0xD9)
@@ -384,8 +388,12 @@ def fill_offer_chart(slide, daily, cw):
 
 
 def _style_csat_chart(chart):
-    chart.has_legend = False
     chart.has_title = False
+    chart.has_legend = True
+    chart.legend.position = XL_LEGEND_POSITION.TOP
+    chart.legend.include_in_layout = False
+    chart.legend.font.size = Pt(10)
+    chart.legend.font.color.rgb = AXIS_GREY
     plot = chart.plots[0]
     plot.gap_width = 180
     plot.overlap = -35
@@ -397,9 +405,10 @@ def _style_csat_chart(chart):
     dl.number_format = "0"
     dl.number_format_is_linked = False
     dl.position = XL_LABEL_POSITION.OUTSIDE_END
-    for ser, color in zip(plot.series, (CSAT_RED, CSAT_GREEN)):
+    for ser, color in zip(plot.series, (CSAT_NEGATIVE, CSAT_POSITIVE)):
         ser.format.fill.solid()
-        ser.format.fill.fore_color.rgb = color
+        ser.format.fill.fore_color.theme_color = color
+        ser.format.line.fill.background()
         ser.invert_if_negative = False
 
     va = chart.value_axis
@@ -423,8 +432,8 @@ def fill_csat_slide(slide, csat):
     # Chart: reuse an existing chart, otherwise replace the picture with one
     data = CategoryChartData()
     data.categories = [f"{d.day}-{d:%b}" for d in csat["Date"]]
-    data.add_series("Negative", [int(v) for v in csat["Negative"]])
-    data.add_series("Positive", [int(v) for v in csat["Positive"]])
+    data.add_series("Negative surveys", [int(v) for v in csat["Negative"]])
+    data.add_series("Positive surveys", [int(v) for v in csat["Positive"]])
 
     chart_shape = largest(slide, "chart")
     if chart_shape is not None:
