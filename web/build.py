@@ -34,11 +34,6 @@ html = html.replace("/*__TPLNAME__*/", tpl.name.replace("&", "&amp;").replace('"
 html = html.replace("/*__TEMPLATE__*/", base64.b64encode(tpl.read_bytes()).decode())
 print(f"Template: {tpl.name}")
 
-# The PDF helper (PowerPoint on the user's PC saves the deck as PDF)
-helper = (web.parent / "Betriebsstatus PDF.bat").read_text(encoding="ascii")
-assert "</script" not in helper.lower()
-html = html.replace("/*__PDFHELPER__*/", "\n" + helper.replace("\r\n", "\n"))
-
 for marker, path in parts.items():
     code = path.read_text(encoding="utf-8").replace("</script", "<\\/script")
     assert marker in html, marker

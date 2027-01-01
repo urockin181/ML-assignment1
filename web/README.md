@@ -7,10 +7,7 @@ enter KSL 4 and download the deck. Nothing is uploaded anywhere and nothing
 is stored in the browser. A different template can be dropped in for one run;
 to change the built-in one, replace the template in the repo root and rebuild.
 
-PDF: choose "PDF" on the page, then double-click `Betriebsstatus PDF.bat`
-(repo root, or downloaded once from the page). It uses the PowerPoint installed
-on the PC to save the newest Betriebsstatus deck in Downloads as PDF, so the
-PDF matches the deck exactly. Dragging a .pptx onto the .bat converts that one.
+PDF: open the downloaded .pptx in PowerPoint, File > Export > Create PDF/XPS.
 
 It uses the same rules as `betriebsstatus_report.py` and produces the same
 deck. After changing `engine.js` or `app.html`, rebuild the single file:
