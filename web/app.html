@@ -56,6 +56,15 @@
   label.in input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
                    width: 160px; }
   label.in input:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
+  .fmt { display: flex; gap: 18px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .fmt .fl { font-weight: 600; }
+  .fmt label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .fmt input { accent-color: var(--blue); }
+  .pdfhelp { background: #f0f5fb; border: 1px solid #c9dcf0; border-radius: 8px; padding: 10px 14px;
+             font-size: 13.5px; margin-bottom: 14px; }
+  .pdfhelp .once { margin-top: 6px; color: var(--muted); }
+  button.link { font: inherit; background: none; border: 0; padding: 0; color: var(--blue);
+                text-decoration: underline; cursor: pointer; }
   .chip { display: inline-block; padding: 8px 12px; border-radius: 6px; font-weight: 600; }
   button.go { font: inherit; font-weight: 600; background: var(--blue); color: #fff; border: 0;
               border-radius: 6px; padding: 10px 18px; cursor: pointer; }
@@ -118,6 +127,19 @@
 
   <section>
     <h2><span class="n">3</span> KSL 4 and download</h2>
+    <div class="fmt" role="radiogroup" aria-label="Download as">
+      <span class="fl">Download as</span>
+      <label><input type="radio" name="fmt" value="pptx" checked> PowerPoint (.pptx)</label>
+      <label><input type="radio" name="fmt" value="pdf"> PDF</label>
+    </div>
+    <div class="pdfhelp" id="pdfhelp" hidden>
+      The PDF is made by the PowerPoint on your PC, so it looks exactly like the deck:
+      after the download, double-click <b>Betriebsstatus PDF.bat</b>. It saves the newest
+      Betriebsstatus deck in your Downloads folder as PDF, next to the .pptx, and opens it.
+      Saved the deck somewhere else? Drag the .pptx onto the .bat instead.
+      <div class="once">First time only: <button type="button" class="link" id="helper">download Betriebsstatus PDF.bat</button>
+        and keep it somewhere handy, e.g. on your Desktop.</div>
+    </div>
     <div class="row">
       <label class="in">KSL 4 – Tel. Annahmequote (%)
         <input id="ksl4" inputmode="decimal" placeholder="e.g. 98,50" autocomplete="off">
@@ -133,6 +155,7 @@
   </section>
 </main>
 
+<script id="pdf-helper" type="text/plain">/*__PDFHELPER__*/</script>
 <script id="builtin-template" type="application/octet-stream" data-name="/*__TPLNAME__*/">/*__TEMPLATE__*/</script>
 <script>/*__JSZIP__*/</script>
 <script>/*__ENGINE__*/</script>
@@ -329,16 +352,34 @@ $("go").addEventListener("click", async () => {
   setMsg("Building the deck …");
   try {
     const r = await BS.buildReport(Object.assign({ksl4: $("ksl4").value}, files));
-    const url = URL.createObjectURL(r.blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = r.fileName;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    setMsg(`Downloaded: ${r.fileName}`, "ok");
+    download(r.blob, r.fileName);
+    setMsg(fmt() === "pdf"
+      ? `Downloaded: ${r.fileName} – now double-click “Betriebsstatus PDF.bat” to get the PDF.`
+      : `Downloaded: ${r.fileName}`, "ok");
   } catch (e) {
     setMsg(e instanceof BS.ReportError ? e.message : `Something went wrong: ${e.message}`, "err");
     console.error(e);
   } finally { updateKsl4(); }
+});
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// ---------- PDF ----------
+const fmt = () => document.querySelector('input[name="fmt"]:checked').value;
+for (const r of document.querySelectorAll('input[name="fmt"]')) r.addEventListener("change", () => {
+  $("pdfhelp").hidden = fmt() !== "pdf";
+  $("go").textContent = fmt() === "pdf" ? "Generate & download for PDF" : "Generate & download .pptx";
+});
+$("helper").addEventListener("click", () => {
+  // HTML turns line breaks into \n; a .bat file needs Windows line breaks
+  const text = $("pdf-helper").textContent.replace(/^\n/, "").replace(/\r?\n/g, "\r\n");
+  download(new Blob([text], {type: "application/octet-stream"}), "Betriebsstatus PDF.bat");
 });
 
 // ---------- rules ----------
