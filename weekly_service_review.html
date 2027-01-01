@@ -607,10 +607,11 @@ async function loadCsat(file, weekStart) {
 }
 
 // ------------------------------------------------------------------ build
-// The deck template is built into this page (embed_template.py fills the
-// template-data block). There is no template upload.
+// The deck template is built into this page by embed_template.py, as
+// window.WSR_TEMPLATE (base64 of the .pptx). There is no template upload.
 function loadTemplate() {
-  const b64 = document.getElementById("template-data")?.textContent.replace(/\s+/g, "") || "";
+  const block = document.querySelector('script[type="text/plain"]#template-data');
+  const b64 = (window.WSR_TEMPLATE || block?.textContent || "").replace(/\s+/g, "");
   if (!b64) return null;
   const bin = atob(b64), bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -629,7 +630,7 @@ async function build(files) {
   if (!csat.length) notes.push(["w", "No surveys were found for this week."]);
 
   const tpl = loadTemplate();
-  if (!tpl) throw new Error("This copy of the page was saved without its built-in deck. Use weekly_service_review_standalone.html.");
+  if (!tpl) throw new Error("The built-in deck is missing from this copy of the page (this is the code-only copy). Use Weekly_Service_Review_Builder.html.");
   const pkg = new Pkg(await JSZip.loadAsync(tpl));
   if (!pkg.has("ppt/presentation.xml")) throw new Error("The built-in deck template is not a PowerPoint deck.");
   const slides = await listSlides(pkg);
