@@ -2,9 +2,10 @@
 
 `betriebsstatus_generator.html` (repo root) is a single offline file: open it
 in Edge or Chrome, drop in the QMetrics .csv, the IM Raw Data Report .xlsx,
-optionally the Beschwerde .xlsx and (the first time) the PowerPoint template,
-enter KSL 4 and download the deck. Nothing is uploaded anywhere; the template
-is kept in the browser for the next run.
+and optionally the Beschwerde .xlsx (the PowerPoint template is built in),
+enter KSL 4 and download the deck. Nothing is uploaded anywhere and nothing
+is stored in the browser. A different template can be dropped in for one run;
+to change the built-in one, replace the template in the repo root and rebuild.
 
 It uses the same rules as `betriebsstatus_report.py` and produces the same
 deck. After changing `engine.js` or `app.html`, rebuild the single file:

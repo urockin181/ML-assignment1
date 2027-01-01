@@ -100,7 +100,7 @@
       <div class="slot" data-slot="template">
         <input type="file" accept=".pptx">
         <div class="t">PowerPoint template</div>
-        <div class="h">.pptx – kept in this browser for next time</div>
+        <div class="h">Built in – drop a .pptx here only to use a different one</div>
         <div class="f"></div>
       </div>
     </div>
@@ -133,6 +133,7 @@
   </section>
 </main>
 
+<script id="builtin-template" type="application/octet-stream" data-name="/*__TPLNAME__*/">/*__TEMPLATE__*/</script>
 <script>/*__JSZIP__*/</script>
 <script>/*__ENGINE__*/</script>
 <script>
@@ -144,33 +145,17 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", 
 const fmtInt = n => n.toLocaleString("de-DE");
 let analysis = null;
 
-// ---------- template kept in the browser (IndexedDB) ----------
-const DB = "betriebsstatus", STORE = "files";
-function idb() {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
+// ---------- built-in template (embedded in this file by build.py) ----------
+function builtinTemplate() {
+  const el = document.getElementById("builtin-template");
+  const b64 = el ? el.textContent.trim() : "";
+  if (!b64) return null;
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return {name: el.dataset.name, data: bytes.buffer, builtin: true};
 }
-async function idbPut(key, val) {
-  try { const db = await idb(); db.transaction(STORE, "readwrite").objectStore(STORE).put(val, key); }
-  catch (e) { /* storage blocked: the template is simply asked for again */ }
-}
-async function idbGet(key) {
-  try {
-    const db = await idb();
-    return await new Promise(res => {
-      const r = db.transaction(STORE).objectStore(STORE).get(key);
-      r.onsuccess = () => res(r.result || null); r.onerror = () => res(null);
-    });
-  } catch (e) { return null; }
-}
-async function idbDel(key) {
-  try { const db = await idb(); db.transaction(STORE, "readwrite").objectStore(STORE).delete(key); }
-  catch (e) {}
-}
+const BUILTIN = builtinTemplate();
+files.template = BUILTIN;
 
 // ---------- slots ----------
 const slotEl = name => document.querySelector(`.slot[data-slot="${name}"]`);
@@ -179,20 +164,23 @@ function showSlot(name, extra = "") {
   el.classList.toggle("filled", !!f);
   el.classList.remove("bad");
   el.querySelector(".f").innerHTML = f
-    ? `<b>${esc(f.name)}</b> <span class="muted">(${(f.data.byteLength / 1024).toFixed(0)} KB)</span>${extra}`
+    ? (f.builtin ? '<span class="muted">Built-in:</span> ' : "") +
+      `<b>${esc(f.name)}</b> <span class="muted">(${(f.data.byteLength / 1024).toFixed(0)} KB)</span>${extra}`
     : "";
   let x = el.querySelector(".x");
-  if (f && !x) {
+  if (f && f.builtin && x) { x.remove(); x = null; }
+  if (f && !f.builtin && !x) {
     x = document.createElement("button");
-    x.className = "x"; x.type = "button"; x.title = "Remove"; x.textContent = "✕";
+    x.className = "x"; x.type = "button";
+    x.title = name === "template" && BUILTIN ? "Back to the built-in template" : "Remove";
+    x.textContent = "✕";
     x.addEventListener("click", ev => { ev.stopPropagation(); clearSlot(name); });
     el.appendChild(x);
   } else if (!f && x) x.remove();
 }
 function clearSlot(name) {
-  files[name] = null;
+  files[name] = name === "template" ? BUILTIN : null;
   slotEl(name).querySelector("input").value = "";
-  if (name === "template") idbDel("template");
   showSlot(name);
   refresh();
 }
@@ -200,9 +188,6 @@ async function readFile(file) { return {name: file.name, data: await file.arrayB
 
 async function setSlot(name, file) {
   files[name] = await readFile(file);
-  if (name === "template") {
-    idbPut("template", {name: files.template.name, data: files.template.data});
-  }
   showSlot(name);
   refresh();
 }
@@ -250,7 +235,6 @@ async function dropMany(list) {
     const slot = await classify(f);
     if (!slot) { skipped.push(file.name); continue; }
     files[slot] = f;
-    if (slot === "template") idbPut("template", {name: f.name, data: f.data});
     showSlot(slot);
   }
   await refresh();
@@ -370,13 +354,7 @@ $("rules").innerHTML = [
 ].map(t => `<li>${esc(t)}</li>`).join("");
 
 // ---------- start ----------
-idbGet("template").then(t => {
-  if (t && !files.template) {
-    files.template = t;
-    showSlot("template", ' <span class="muted">– from last time</span>');
-    updateKsl4();
-  }
-});
+showSlot("template");
 updateKsl4();
 })();
 </script>

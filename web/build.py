@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inline JSZip and the engine into one HTML file.
+"""Inline the template, JSZip and the engine into one HTML file.
 
     python web/build.py      ->  betriebsstatus_generator.html (repo root)
 
@@ -22,6 +22,18 @@ parts = {
     "/*__JSZIP__*/": web / "vendor" / "jszip.min.js",
     "/*__ENGINE__*/": web / "engine.js",
 }
+# The PowerPoint template is built in: the one in the repo root whose name
+# contains "Betriebsstatus" and "JJJJ" (same rule as the Python script).
+templates = sorted(p for p in web.parent.glob("*.pptx")
+                   if "betriebsstatus" in p.name.lower() and "jjjj" in p.name.lower()
+                   and not p.name.startswith("~$"))
+if not templates:
+    raise SystemExit("No template (…Betriebsstatus…JJJJ….pptx) in " + str(web.parent))
+tpl = templates[0]
+html = html.replace("/*__TPLNAME__*/", tpl.name.replace("&", "&amp;").replace('"', "&quot;"))
+html = html.replace("/*__TEMPLATE__*/", base64.b64encode(tpl.read_bytes()).decode())
+print(f"Template: {tpl.name}")
+
 for marker, path in parts.items():
     code = path.read_text(encoding="utf-8").replace("</script", "<\\/script")
     assert marker in html, marker
@@ -29,7 +41,7 @@ for marker, path in parts.items():
 
 
 def hashes(tag):
-    blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", html, flags=re.S)
+    blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", html, flags=re.S)   # plain <script> only
     return " ".join(
         "'sha256-" + base64.b64encode(hashlib.sha256(b.encode("utf-8")).digest()).decode() + "'"
         for b in blocks)
