@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Weekly service review builder</title>
-<meta name="claude:search" content="A browser tool that builds a weekly service review PowerPoint deck. You drop in last week's deck, the weekly queue export and the CSAT survey export, plus an optional picture, and it fills the KSL table, the offered-calls chart and the customer satisfaction chart, then downloads the new .pptx. Plain ruled layout with file slots and a results table; a report generator or deck builder.">
+<meta name="claude:search" content="A browser tool that builds a weekly service review PowerPoint deck. The deck template is built in: you drop in the weekly queue export and the CSAT survey export, plus an optional picture, and it fills the KSL table, the offered-calls chart and the customer satisfaction chart, then downloads the new .pptx. Plain ruled layout with file slots and a results table; a report generator or deck builder.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap">
 <style>
@@ -67,17 +67,11 @@ ul.notes li.w{color:var(--warn)}
 <body>
 <main>
   <h1>Weekly service review builder</h1>
-  <p class="lede">Drop in last week's deck and this week's exports. The KSL table, offered calls chart, CSAT chart and title slide are filled in, and you download the new deck. Your files stay in this browser and are not uploaded anywhere.</p>
+  <p class="lede">Drop in this week's exports. The built-in deck gets its KSL table, offered calls chart, CSAT chart and title slide filled in, and you download the new deck. Your files stay in this browser and are not uploaded anywhere.</p>
 
   <div class="grid">
     <section aria-labelledby="in-h">
       <h2 id="in-h">Files</h2>
-      <div class="slot" data-key="template">
-        <b>Template deck <span class="req">*</span></b>
-        <label class="pick">Choose<input id="f-template" type="file" accept=".pptx"></label>
-        <small>Last week's finished deck (.pptx)</small>
-        <span class="name" id="n-template">No file chosen</span>
-      </div>
       <div class="slot" data-key="queue">
         <b>Queue export <span class="req">*</span></b>
         <label class="pick">Choose<input id="f-queue" type="file" accept=".csv,.xlsx"></label>
@@ -107,6 +101,9 @@ ul.notes li.w{color:var(--warn)}
   </div>
 </main>
 
+<!-- Built-in deck template: base64 of the .pptx, filled in by embed_template.py.
+     When empty, the page loads template.pptx from beside itself. -->
+<script type="text/plain" id="template-data"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 {
@@ -611,6 +608,20 @@ async function loadCsat(file, weekStart) {
 }
 
 // ------------------------------------------------------------------ build
+async function loadTemplate() {
+  const b64 = document.getElementById("template-data")?.textContent.replace(/\s+/g, "") || "";
+  if (b64) {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  try {
+    const r = await fetch("template.pptx");
+    if (r.ok) return await r.arrayBuffer();
+  } catch (e) {}
+  throw new Error("The built-in deck template is missing from this copy of the page.");
+}
+
 async function build(files) {
   if (typeof JSZip === "undefined") throw new Error("The zip library did not load. Check the internet connection and reload the page.");
   const notes = [];
@@ -622,8 +633,8 @@ async function build(files) {
   const csat = await loadCsat(files.survey, weekStart);
   if (!csat.length) notes.push(["w", "No surveys were found for this week."]);
 
-  const pkg = new Pkg(await JSZip.loadAsync(await files.template.arrayBuffer()));
-  if (!pkg.has("ppt/presentation.xml")) throw new Error(`${files.template.name} is not a PowerPoint deck.`);
+  const pkg = new Pkg(await JSZip.loadAsync(await loadTemplate()));
+  if (!pkg.has("ppt/presentation.xml")) throw new Error("The built-in deck template is not a PowerPoint deck.");
   const slides = await listSlides(pkg);
 
   fillTitleSlide(slides[0], cw, first, last);
@@ -641,7 +652,7 @@ async function build(files) {
     if (rs) await placeImage(pkg, rs, files.image, notes);
     else notes.push(["w", "The Re-Scope slide was not found, so the picture was not placed."]);
   } else notes.push(["", "No Re-Scope picture given: that slide keeps its current picture."]);
-  notes.push(["", "The Agenda, Improvement Plan, staffing and back cover slides are kept as they are."]);
+  notes.push(["", "The Agenda, Improvement Plan, staffing and back cover slides come from the built-in deck as they are. Update any hand-written text there, and the findings under the KSL table and chart, in PowerPoint."]);
 
   pkg.flush();
   const blob = await pkg.zip.generateAsync({type: "blob", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation"});
@@ -651,10 +662,10 @@ async function build(files) {
 // ------------------------------------------------------------------ UI
 const $ = id => document.getElementById(id);
 const files = {};
-const keys = ["template", "queue", "survey", "image"];
+const keys = ["queue", "survey", "image"];
 const statusEl = $("status"), btn = $("build"), result = $("result");
 const say = (t, err) => { statusEl.textContent = t; statusEl.className = err ? "err" : ""; };
-const ready = () => { btn.disabled = !(files.template && files.queue && files.survey); };
+const ready = () => { btn.disabled = !(files.queue && files.survey); };
 function setFile(k, f) {
   files[k] = f || null;
   const n = $("n-" + k);

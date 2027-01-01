@@ -1,0 +1,3 @@
+# Decks and the standalone page hold confidential content: keep them out of this public repo
+*.pptx
+weekly_service_review_standalone.html
