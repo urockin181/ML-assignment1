@@ -127,6 +127,7 @@
 </main>
 
 <script id="builtin-template" type="application/octet-stream" data-name=""></script>
+<script>window.WSR_BLOCKED = []; document.addEventListener("securitypolicyviolation", e => window.WSR_BLOCKED.push(e.violatedDirective + " " + (e.blockedURI || "inline")));</script>
 <script src="vendor/jszip.min.js"></script>
 <script>/* Audi EHD – Weekly Service Review: report engine (browser).
  *
@@ -142,6 +143,20 @@
 "use strict";
 
 class ReportError extends Error {}
+
+// JSZip, wherever the page's environment put it
+function zipLib() {
+  const z = (typeof JSZip !== "undefined" && JSZip) || global.JSZip || (typeof self !== "undefined" && self.JSZip) ||
+            (global.module && global.module.exports && global.module.exports.loadAsync && global.module.exports);
+  if (!z) throw new ReportError(zipMissing());
+  return z;
+}
+function zipMissing() {
+  const blocked = (global.WSR_BLOCKED || []).join(", ") || "none";
+  return "The zip library (JSZip) did not load in this viewer. Please send these details: " +
+    `JSZip: ${typeof global.JSZip}; define: ${typeof global.define}; module: ${typeof global.module}; ` +
+    `blocked by the page's security policy: ${blocked}; browser: ${navigator.userAgent}`;
+}
 
 // ------------------------------------------------------------------ settings
 // (label, name, expected value text, data column, target, orange minimum)
@@ -312,7 +327,7 @@ function resolvePath(base, target) {
 
 // minimal .xlsx for a chart's embedded data
 async function buildXlsx(rows) {
-  const z = new JSZip();
+  const z = new (zipLib())();
   const col = i => String.fromCharCode(65 + i);
   const cell = (v, ref) => typeof v === "number"
     ? `<c r="${ref}"><v>${v}</v></c>`
@@ -572,7 +587,7 @@ function parseCsv(text) {
 }
 
 async function readXlsx(file) {
-  const z = await JSZip.loadAsync(file.data);
+  const z = await zipLib().loadAsync(file.data);
   const text = async p => { const f = z.file(p); return f ? parseXml(await f.async("string")) : null; };
   const wb = await text("xl/workbook.xml");
   if (!wb) throw new ReportError(`${file.name} is not an .xlsx workbook.`);
@@ -661,7 +676,8 @@ async function buildReport({template, queue, survey, image}) {
   const a = await analyse({queue, survey});
   const notes = [...a.notes];
   let pkg;
-  try { pkg = new Pkg(await JSZip.loadAsync(template.data)); }
+  const Zip = zipLib();
+  try { pkg = new Pkg(await Zip.loadAsync(template.data)); }
   catch (e) { throw new ReportError(`${template.name} could not be opened as a PowerPoint file.`); }
   if (!pkg.has("ppt/presentation.xml")) throw new ReportError(`${template.name} is not a PowerPoint deck.`);
   const slides = await listSlides(pkg);
@@ -697,7 +713,7 @@ const RULES = [
   "Slide texts you write (findings, Improvement Plan, staffing) come from the template unchanged.",
 ];
 
-global.WSR = {analyse, buildReport, ReportError, RULES, readXlsx,
+global.WSR = {analyse, buildReport, ReportError, RULES, readXlsx, zipLib, zipMissing,
   fmtDay, longDay, fmtPct, grade, KSL_ROWS, esc};
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
@@ -810,6 +826,7 @@ function setMsg(text, kind = "") { const m = $("msg"); m.textContent = text; m.c
 async function refresh() {
   analysis = null;
   $("go").disabled = true;
+  try { WSR.zipLib(); } catch (e) { $("figures").hidden = true; setMsg(e.message, "err"); return; }
   if (!files.queue || !files.survey) { $("figures").hidden = true; setMsg(""); return; }
   try {
     analysis = await WSR.analyse(files);

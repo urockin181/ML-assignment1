@@ -54,8 +54,8 @@ def main():
     name = template.name.replace('"', "")
     page = page.replace(TEMPLATE_MARK,
                         f'<script id="builtin-template" type="application/octet-stream" data-name="{name}">{data}</script>')
-    # wrapped so JSZip always sets window.JSZip, even where a module loader (define/module) exists
-    page = page.replace(JSZIP_MARK, "<script>(function () { var define, module, exports;\n" + lib + "\n})();</script>")
+    # inlined exactly as in the Betriebsstatus generator (same bytes, same sha256)
+    page = page.replace(JSZIP_MARK, f"<script>{lib}</script>")
 
     # hashes of the inline scripts that run (not the data blocks) and of the style block
     scripts = [m.group(2) for m in re.finditer(r"<script(\s[^>]*)?>(.*?)</script>", page, re.S)
